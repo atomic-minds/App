@@ -76,6 +76,7 @@ function renderAdminHome(container){
       <button class="home-tile" data-t="batches"><span class="ht-icon">${icon('layers',22)}</span><span class="ht-label">Batches</span></button>
       <button class="home-tile" data-t="classes"><span class="ht-icon">${icon('video',22)}</span><span class="ht-label">Classes</span></button>
       <button class="home-tile" data-t="tests"><span class="ht-icon">${icon('clipboard',22)}</span><span class="ht-label">Tests</span></button>
+      <button class="home-tile" data-t="assignments"><span class="ht-icon">${icon('pen',22)}</span><span class="ht-label">Assignments</span></button>
       <button class="home-tile" data-t="notes"><span class="ht-icon">${icon('file',22)}</span><span class="ht-label">Notes</span></button>
       <button class="home-tile" data-t="announcements"><span class="ht-icon">${icon('megaphone',22)}</span><span class="ht-label">Announcements</span></button>
       <button class="home-tile" data-t="calendar"><span class="ht-icon">${icon('calendar',22)}</span><span class="ht-label">Calendar</span></button>
@@ -4163,8 +4164,10 @@ function renderAdminAssignments(container){
     <div class="field"><label>Writing minutes (Timed)</label><input id="aWrite" type="number" value="45"></div>
     <div class="field"><label>Upload minutes (Timed)</label><input id="aUpload" type="number" value="10"></div>
     <div class="field"><label>Total marks</label><input id="aMarks" type="number" value="20"></div>
-    <div class="field"><label>Questions</label><textarea id="aPaper" rows="8"></textarea></div>
-    <label><input type="checkbox" id="aPdf"> Students can download their PDF</label>
+    <div class="field"><label>Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
+    <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
+    <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
+    <label class="asg-check"><input type="checkbox" id="aPdf"> Students can download their PDF</label>
     <button class="btn btn-primary" id="aSave">Save</button></div><div id="aList"></div></div>`);
   container.appendChild(root);
   const v = id=> $('#'+id, root).value.trim(), col = db.collection('assignments');
@@ -4181,10 +4184,12 @@ function renderAdminAssignments(container){
       list.appendChild(card);
     });
   }
+  $('#aPrev', root).addEventListener('click', ()=>{ const n = $('#aView', root); n.innerHTML = asgPaperHtml(v('aPaper')); asgMath(n); });
+  $('#aFiles', root).addEventListener('change', e=>{ $('#aFiles + b + span', root).textContent = Array.from(e.target.files).map(f=>f.name).join(', '); });
   const save = $('#aSave', root);
   save.addEventListener('click', async ()=>{
     const write = +v('aWrite'), upload = +v('aUpload'), marks = +v('aMarks');
-    if(!v('aTitle') || !v('aPaper') || !(marks>0) || !(write>0) || !(upload>0)) return toast('Fill all the fields');
+    if(!v('aTitle') || (!v('aPaper') && !$('#aFiles', root).files.length) || !(marks>0) || !(write>0) || !(upload>0)) return toast('Fill all the fields');
     save.disabled = true;
     try{
       const ref = col.doc(), batch = db.batch();
@@ -4193,9 +4198,17 @@ function renderAdminAssignments(container){
         createdAt: firebase.firestore.FieldValue.serverTimestamp() });
       batch.set(ref.collection('paper').doc('main'), { text:v('aPaper') });
       await batch.commit();
+      const input = $('#aFiles', root);
+      if(input.files.length){
+        try{
+          const out = await asgCall({ action:'putpaper', assignmentId:ref.id, files: await asgEncode(input) });
+          await ref.collection('paper').doc('main').update({ files:out.files });
+          input.value = '';
+        }catch(e){ await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
+      }
       $('#aTitle', root).value = $('#aPaper', root).value = '';
       toast('Saved. Activate it'); await load();
-    }catch(e){ console.error(e); toast('Couldn’t save'); }
+    }catch(e){ console.error(e); toast('Couldn’t save: ' + e.message); }
     save.disabled = false;
   });
   load().catch(()=> toast('Couldn’t load list'));
