@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Atomic Minds</title>
 <meta name="description" content="Atomic Minds — Stop Memorizing. Start realizing.">
-<link rel="preload" as="image" href="logo.png">
+<link rel="preload" as="image" href="assets/img/logo.png" fetchpriority="high">
 <meta name="theme-color" content="#12081c">
 <meta name="color-scheme" content="dark">
 
@@ -13,8 +13,8 @@
      via the apple-* meta tags below (iOS ignores manifest.json for
      install purposes and needs its own tags). -->
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="assets/icons/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Atomic Minds">
@@ -33,18 +33,7 @@
 </script>
 <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" defer></script>
 
-<!-- ============================================================
-     FIREBASE — compat SDK (simplest to use from one plain HTML
-     file with no build step). Auth + Firestore only — Storage is
-     intentionally not used (see README: Google now requires a
-     paid Blaze billing account for Storage; notes/assignments
-     use Google Drive links instead, completely free).
-     ============================================================ -->
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
-
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="assets/css/styles.css">
 </head>
 <body>
 
@@ -52,7 +41,7 @@
 <div id="tmsSplash" aria-hidden="true">
   <div class="sp-stage">
     <div class="sp-halo"></div>
-    <img class="sp-img" src="logo.png" alt="" draggable="false" decoding="sync">
+    <img class="sp-img" src="assets/img/logo.png" alt="" draggable="false" decoding="sync">
     <svg class="sp-fx" viewBox="200 290 840 680" preserveAspectRatio="none" focusable="false">
       <defs>
         <radialGradient id="spGlow"><stop offset="0" stop-color="#c9b8ff" stop-opacity=".95"/><stop offset=".35" stop-color="#9b7cf5" stop-opacity=".55"/><stop offset="1" stop-color="#7c5cf0" stop-opacity="0"/></radialGradient>
@@ -63,6 +52,7 @@
       <circle class="sp-ring" cx="362" cy="730" r="32" fill="none" stroke="#c9b8ff" stroke-width="5"/>
     </svg>
   </div>
+  <div class="sp-tag">Stop Memorizing. Start realizing.</div>
 </div>
 
 <script>
@@ -112,7 +102,13 @@
   var theme = document.querySelector('meta[name="theme-color"]'), themeWas = theme ? theme.getAttribute('content') : null;
   if(theme) theme.setAttribute('content', '#0e011d');   // status bar matches the splash while it is up; restored on close
   var LAP_DELAY = 450, LAP_MS = 1500, SETTLE = 750, FALLBACK_ARM = 2200, MAX = 9000;
-  var pageT0 = performance.now(), started = false, armed = false, closing = false, raf = 0, last = 0, clock = 0, lapDone = false, doneAt = 0;
+  /* First launch of the (local) day on this device: hold the finished logo + tagline longer (SETTLE_FIRST); every other launch keeps the
+     short SETTLE. Only a local date string in localStorage (no Firestore); written when the splash closes. If storage is unavailable
+     the short hold is used, so nobody is ever slowed down by a storage problem. */
+  var SETTLE_FIRST = 1400, DAY_KEY = 'tms:splashDay', today = '', firstToday = false;
+  try{ var dd = new Date(); today = dd.getFullYear() + '-' + (dd.getMonth() + 1) + '-' + dd.getDate(); firstToday = localStorage.getItem(DAY_KEY) !== today; }catch(e){ firstToday = false; }
+  if(firstToday) SETTLE = SETTLE_FIRST;
+  var pageT0 = performance.now(), navT0 = pageT0, HARD_MAX = 20000, tagOn = false, started = false, armed = false, closing = false, raf = 0, last = 0, clock = 0, lapDone = false, doneAt = 0;
   /* middle orbit of the supplied artwork, in the artwork's own pixel space (fitted from the PNG) */
   var CX = 624.1, CY = 678.3, A = 339.7, B = 85.4, T_START = Math.atan2((730 - CY) / B, (362 - CX) / A), TAIL = 9;
   var head = document.getElementById('spHead'), glow = document.getElementById('spHeadGlow'), trail = document.getElementById('spTrail'), dots = [];
@@ -130,6 +126,7 @@
     clock += dt;
     var k = (clock - LAP_DELAY) / LAP_MS;
     if(k < 0) return;
+    if(k > .62 && !tagOn){ tagOn = true; sp.classList.add('sp-tagon'); }   // tagline fades up while the spark finishes its lap (uses the existing settle pause, adds no time)
     if(k >= 1){
       [head, glow].forEach(function(n){ n.setAttribute('opacity', 0); }); dots.forEach(function(d){ d.setAttribute('opacity', 0); });
       sp.classList.add('sp-merge'); lapDone = true; doneAt = performance.now(); return;   // ends exactly on the logo's own electron
@@ -149,15 +146,20 @@
   function close(){
     if(closing) return; closing = true; if(raf) cancelAnimationFrame(raf);
     if(theme && themeWas !== null) theme.setAttribute('content', themeWas);
-    sp.classList.add('sp-out'); setTimeout(function(){ if(sp.parentNode) sp.parentNode.removeChild(sp); }, 700);
+    sp.classList.add('sp-out');
+    if(firstToday){ try{ localStorage.setItem(DAY_KEY, today); }catch(e){} }
+    var root = document.documentElement; root.classList.add('tms-enter');   // first screen eases in (see 'first-screen entrance' in styles.css)
+    setTimeout(function(){ root.classList.remove('tms-enter'); }, 1400);
+    setTimeout(function(){ if(sp.parentNode) sp.parentNode.removeChild(sp); }, 800);
   }
   function check(){
     if(closing) return;
     var now = performance.now();
     if(lapDone && now - doneAt >= SETTLE && isReady()) close();
-    else if(now - pageT0 >= MAX) close();
+    else if(now - pageT0 >= MAX || now - navT0 >= HARD_MAX) close();
   }
   function arm(){ if(armed) return; armed = true; }
+  window.__tmsSplashLoaded = function(){ pageT0 = performance.now(); };   // Firebase scripts finished (or failed): the MAX safety timer counts from here, as it did when they sat in <head>
   window.__tmsSplashBoot = arm;   // called by a one-line script after the app's boot script has finished executing
   function go(){
     if(started) return; started = true; sp.classList.add('sp-go');
@@ -166,11 +168,33 @@
   }
   if(app && window.MutationObserver) new MutationObserver(check).observe(app, { childList: true });
   setInterval(check, 300);
-  if(img && !img.complete){ img.addEventListener('load', go); img.addEventListener('error', go); setTimeout(go, 1500); } else go();
+  function decoded(cb){ var d = false; function fin(){ if(!d){ d = true; cb(); } }
+    try{ if(img.decode){ img.decode().then(fin, fin); return; } }catch(e){} fin(); }
+  if(img){
+    if(img.complete){ if(img.naturalWidth) decoded(go); else go(); }
+    else { img.addEventListener('load', function(){ decoded(go); }); img.addEventListener('error', go); }
+    setTimeout(go, 1500);   // never wait on the image for more than 1.5 s
+  } else go();
 })();
 </script>
 
-<script src="tms-player.js"></script>
+<!-- ============================================================
+     FIREBASE — compat SDK (simplest to use from one plain HTML
+     file with no build step). Auth + Firestore only — Storage is
+     intentionally not used (see README: Google now requires a
+     paid Blaze billing account for Storage; notes/assignments
+     use Google Drive links instead, completely free).
+     Placed AFTER the startup splash (not in <head>) on purpose: a synchronous script in <head> blocks the very first
+     paint until it has downloaded, so the splash used to appear late and its zoom started with a jolt. Down here the splash
+     is already on screen and animating while these download. Their order relative to the main script is unchanged.
+     ============================================================ -->
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<script>window.__tmsSplashLoaded && window.__tmsSplashLoaded();</script>
+
+<script src="assets/js/tms-player.js"></script>
+<script src="assets/js/assignments.js"></script>
 <script>
 /* ================================================================
    1) FIREBASE CONFIG
@@ -237,6 +261,7 @@ const COL = {
   announcements: 'announcements',
   classSchedules: 'classSchedules',
   classScheduleRules: 'classScheduleRules', // Phase F.2 — recurring weekly schedules
+  testCorrections: 'testCorrections', // admin-only journal of test corrections (+ entries subcollection)
   banners: 'banners' // Dashboard promo carousel — deliberately separate from announcements, see renderBannerCarousel()
 };
 
@@ -306,6 +331,7 @@ const ICONS = {
   video: '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
   clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/><path d="M9 12l2 2 4-4"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   megaphone: '<path d="M3 11v3a1 1 0 0 0 1 1h2l3.5 5V5L6 10H4a1 1 0 0 0-1 1z"/><path d="M13 8a4 4 0 0 1 0 8"/><path d="M16 5a8 8 0 0 1 0 14"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
@@ -334,12 +360,15 @@ const ICONS = {
   inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
-  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  live: '<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/>',
+  practice: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  stopwatch: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>'
 };
-function icon(name, size){
+function icon(name, size, cls){
   size = size || 20;
   const body = ICONS[name] || ICONS.close;
-  return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+body+'</svg>';
+  return '<svg'+(cls ? ' class="'+cls+'"' : '')+' width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+body+'</svg>';
 }
 function fmtDate(ts){
   if(!ts) return '—';
@@ -356,10 +385,10 @@ function toast(msg){
 
 /* Shared slide-out nav drawer for both the student and admin shells.
    items: [{ key, icon, label, badge?, onSelect }]  activeKey: current key */
-function openDrawer(title, items, activeKey){
+function openDrawer(title, items, activeKey, sub){
   const overlay = el(`<div class="drawer-overlay">
     <div class="drawer-panel">
-      <div class="drawer-brand">${buildLogo(28)}<span class="bn">${esc(title)}</span></div>
+      <div class="drawer-brand">${buildLogo(34)}<span class="bt"><span class="bn">${esc(title)}</span>${sub ? `<span class="bs">${esc(sub)}</span>` : ''}</span></div>
       <div id="drawerItems"></div>
     </div>
   </div>`);
@@ -423,7 +452,7 @@ function getDeviceId(){
    ================================================================ */
 function buildLogo(size){
   size = size || 64;
-  return `<img class="logo-mark" src="logo.png" width="${size}" height="${size}" alt="" aria-hidden="true" draggable="false">`;
+  return `<img class="logo-mark" src="assets/img/logo.png" width="${size}" height="${size}" alt="" aria-hidden="true" draggable="false">`;
 }
 
 /* ================================================================
@@ -1151,7 +1180,7 @@ function showAnnouncementNotification(a){
   navigator.serviceWorker.ready
     .then(registration => registration.showNotification(title, {
       body,
-      icon: 'icon-192.png',                 // same cached static asset the app already ships
+      icon: 'assets/icons/icon-192.png',                 // same cached static asset the app already ships
       data: { announcementId: a.id },       // read by the service worker's notificationclick handler
       tag: 'ann-' + a.id // same id -> same OS notification slot; belt-and-suspenders against a duplicate ever stacking
     }))
@@ -1436,7 +1465,7 @@ function renderStudentShell(){
       <button data-tab="classes"><span class="bn-icon">${icon('video')}</span><span class="bn-label">Classes</span></button>
       <button data-tab="tests"><span class="bn-icon">${icon('clipboard')}</span><span class="bn-label">Tests</span></button>
       <button data-tab="notes"><span class="bn-icon">${icon('file')}</span><span class="bn-label">Notes</span></button>
-      <button data-tab="announcements"><span class="bn-icon">${icon('megaphone')}</span><span class="bn-label">Announcements</span></button>
+      <button data-tab="assignments"><span class="bn-icon">${icon('pen')}</span><span class="bn-label">Assignments</span></button>
     </div>
   </div>`);
   $('#studentHamburger', shell).addEventListener('click', ()=> openStudentDrawer());
@@ -1446,6 +1475,7 @@ function renderStudentShell(){
   else if(STATE.studentTab==='tests') renderTestsTab(contentEl);
   else if(STATE.studentTab==='notes') renderNotesTab(contentEl);
   else if(STATE.studentTab==='announcements') renderAnnouncementsTab(contentEl);
+  else if(STATE.studentTab==='assignments') renderAssignmentsTab(contentEl);
   else if(STATE.studentTab==='calendar') renderCalendarTab(contentEl);
   else if(STATE.studentTab==='profile') renderProfileTab(contentEl);
   $all('#studentNav button', shell).forEach(b=> b.classList.toggle('active', b.dataset.tab===STATE.studentTab));
@@ -1463,12 +1493,13 @@ function openStudentDrawer(){
     { key:'classes', icon:icon('video'), label:'Classes', onSelect:()=>{ STATE.studentTab='classes'; renderScreen(); } },
     { key:'tests', icon:icon('clipboard'), label:'Tests', onSelect:()=>{ STATE.studentTab='tests'; renderScreen(); } },
     { key:'notes', icon:icon('file'), label:'Notes', onSelect:()=>{ STATE.studentTab='notes'; renderScreen(); } },
+    { key:'assignments', icon:icon('pen'), label:'Assignments', onSelect:()=>{ STATE.studentTab='assignments'; renderScreen(); } },
     { key:'announcements', icon:icon('megaphone'), label:'Announcements', onSelect:()=>{ STATE.studentTab='announcements'; renderScreen(); } },
     { key:'calendar', icon:icon('calendar'), label:'Calendar', onSelect:()=>{ STATE.studentTab='calendar'; renderScreen(); } },
     { key:'profile', icon:icon('user'), label:'Profile & Settings', onSelect:()=>{ STATE.studentTab='profile'; renderScreen(); } },
     { divider:true },
     { key:'logout', icon:icon('logout'), label:'Log out', onSelect: doLogout }
-  ], STATE.studentTab);
+  ], STATE.studentTab, BRAND.tagline);
 }
 
 function renderDashboardTab(container){
@@ -1572,7 +1603,7 @@ function renderDashWhatsNext(container){
     if(tst){
       const t = tst.t;
       const card = el(`<div class="card">
-        <span class="badge badge-live">🔴 Upcoming Live Test</span>
+        <span class="badge badge-live">${icon('live',12,'ic-k')}Upcoming Live Test</span>
         <div style="font-size:15px;font-weight:700;margin:8px 0 2px">${esc(t.title||'Test')}</div>
         <div style="font-size:12.5px;color:var(--text-dim)">${esc(homeWhenLabel(tst.startMs))}${t.subject?(' · '+esc(t.subject)):''}</div>
         <button class="btn btn-primary" type="button" style="margin-top:12px">View Test</button>
@@ -2346,7 +2377,7 @@ function renderDaySchedule(box, items){
 function renderClassesTab(container){
   const subTabs = el(`<div class="tab-filter">
     <button data-sub="recorded">📹 Recorded</button>
-    <button data-sub="live">🔴 Live Class</button>
+    <button data-sub="live">${icon('live',14,'ic-k ic-live')}Live Class</button>
   </div>`);
   $all('button', subTabs).forEach(b=> b.classList.toggle('active', b.dataset.sub===STATE.classesSubTab));
   subTabs.addEventListener('click', e=>{
@@ -2398,15 +2429,15 @@ function renderVideoList(box, items){
 
 function renderLiveList(box, items){
   box.innerHTML='';
-  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">🔴</div>No live classes scheduled.</div>`)); return; }
+  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">${icon('live',34,'ic-live')}</div>No live classes scheduled.</div>`)); return; }
   items.forEach(lc=>{
-    const statusBadge = lc.status==='live' ? `<span class="badge badge-live">🔴 Live now</span>`
+    const statusBadge = lc.status==='live' ? `<span class="badge badge-live">${icon('live',12,'ic-k')}Live now</span>`
       : lc.status==='ended' ? `<span class="badge badge-muted">Ended</span>`
       : `<span class="badge badge-accent">📅 Upcoming</span>`;
     const card = el(`
       <div class="item-card">
         <div class="item-top">
-          <div class="item-icon">${lc.status==='live'?'🔴':lc.status==='ended'?'✅':'📅'}</div>
+          <div class="item-icon">$${lc.status==='live'?icon('live',22,'ic-live'):lc.status==='ended'?'✅':'📅'}</div>
           <div class="item-info">
             <div class="item-title">${esc(lc.title||'Live class')}</div>
             <div class="item-meta">${esc(lc.date||'')}${lc.time?(' · '+esc(lc.time)):''}${lc.subject?(' · '+esc(lc.subject)):''}</div>
@@ -2520,6 +2551,14 @@ function attemptTotalTime(a){
   return has ? sum : null;
 }
 function attemptLabel(n){ return TEST_ATTEMPT_LABELS[n-1] || ('Attempt '+n); }
+// Lowest unused attempt slot (1..TEST_MAX_ATTEMPTS). "count + 1" broke once Admin could delete a single earlier attempt
+// (Main deleted, Reattempt 1/2 kept -> next number 3 collided with the existing doc). The rules already accept this
+// (attempt 1 any time; 2 needs 1 completed; 3 needs 2 completed).
+function nextFreeAttemptNumber(list){
+  const used = new Set((list || []).map(a => a.attemptNumber));
+  for(let n = 1; n <= TEST_MAX_ATTEMPTS; n++) if(!used.has(n)) return n;
+  return (list || []).length + 1;
+}
 
 // LIVE / REGULAR / PRACTICE. Stored value 'selfpaced' is REGULAR.
 function testKind(t){
@@ -2529,9 +2568,9 @@ function testKind(t){
   return 'practice';
 }
 const TEST_KIND_META = {
-  live:     { icon:'🔴', label:'Live' },
-  regular:  { icon:'⏱', label:'Regular' },
-  practice: { icon:'📚', label:'Practice' }
+  live:     { icon: icon('live',13,'ic-k ic-live'),  iconLg: icon('live',22,'ic-live'), label:'Live' },
+  regular:  { icon: icon('stopwatch',13,'ic-k'),     iconLg: icon('stopwatch',22),        label:'Regular' },
+  practice: { icon: icon('practice',13,'ic-k'),      iconLg: icon('practice',22),         label:'Practice' }
 };
 
 /* ---------- Tests library — shared filter helpers (Admin Published Tests / Results
@@ -2568,7 +2607,7 @@ function liveStatusBadge(t){
   if(s == null || e == null) return '<span class="badge badge-muted">No schedule set</span>';
   const now = Date.now();
   if(now < s) return '<span class="badge badge-accent">🗓 Scheduled</span>';
-  if(now <= e) return '<span class="badge badge-live">🔴 Live Now</span>';
+  if(now <= e) return '<span class="badge badge-live">'+icon('live',12,'ic-k')+'Live Now</span>';
   return '<span class="badge badge-muted">Ended</span>';
 }
 
@@ -2619,12 +2658,91 @@ const _testDefCache = new Map();
 function getTestDef(t){
   if(!t) return { engine:false };
   const sig = (t.htmlContent ? t.htmlContent.length : 0) + ':' + (Array.isArray(t.questions) ? t.questions.length : 0) +
-              ':' + [t.marksPerQuestion, t.negativeMarksPerQuestion, t.totalMarks, t.durationMinutes, t.duration].join(',');
+              ':' + [t.marksPerQuestion, t.negativeMarksPerQuestion, t.totalMarks, t.durationMinutes, t.duration, t.perQuestionSeconds].join(',') + ':' + tsToMs(t.updatedAt) + ':' + (t.shuffleQuestions === true ? 1 : 0) + ':' + (t.answerButtonLayout || '');   // updatedAt: key/option/wording edits keep the question COUNT, which used to leave a stale cached definition
   const hit = _testDefCache.get(t.id);
   if(hit && hit.sig === sig) return hit.def;
   const def = buildTestDef(t);
   _testDefCache.set(t.id, { sig, def });
   return def;
+}
+/* ===== Stable question / option IDs (test-correction system) =====
+   Every question carries `id`, and `oids` = one stable id per option slot (A..D). They are assigned when a test is published or copied.
+   A student's saved answer stores {qid, oid} next to the old questionIndex/selectedAnswer, and scoring + review resolve answers by those ids,
+   so a later answer-key fix, option edit/swap or question deletion can never attach an old answer to the wrong question or option.
+   Tests published before ids existed fall back to deterministic positional ids ('q3', 'q3a'…); the first correction persists real ids. */
+function tmsRandBytes(len){
+  const a = new Uint8Array(len);
+  try{ crypto.getRandomValues(a); }catch(e){ for(let i = 0; i < len; i++) a[i] = Math.floor(Math.random() * 256); }
+  return a;
+}
+function tmsMakeId(){ let s = ''; tmsRandBytes(6).forEach(b => { s += (b % 36).toString(36); }); return s; }
+function qidOf(q, i){ return (q && typeof q.id === 'string' && q.id) ? q.id : 'q' + i; }
+function oidsOf(q, i){
+  return (q && Array.isArray(q.oids) && q.oids.length === 4 && q.oids.every(x => typeof x === 'string' && x)) ? q.oids : ['a','b','c','d'].map(c => 'q' + i + c);
+}
+/* Saved answers -> one {sel, doc} per CURRENT question. sel = index of the option the student actually picked, found by option id
+   (null = unanswered, or the option no longer exists). Unstamped answers (made before ids existed) fall back to their position. */
+function resolveAnswers(def, docs){
+  const list = Array.isArray(docs) ? docs : [];
+  const byQ = {}; let stamped = false;
+  list.forEach(d => { if(d && d.qid){ byQ[d.qid] = d; stamped = true; } });
+  return def.questions.map((q, i) => {
+    const doc = stamped ? (byQ[qidOf(q, i)] || null) : (list[i] || null);
+    let sel = null;
+    if(doc){
+      if(doc.qid){
+        if(doc.oid){ const k = oidsOf(q, i).indexOf(doc.oid); sel = k >= 0 ? k : null; }
+      } else if(Number.isInteger(doc.selectedAnswer)) sel = doc.selectedAnswer;
+    }
+    return { sel, doc };
+  });
+}
+function resolvedAnswerDocs(def, docs){
+  return resolveAnswers(def, docs).map((r, i) => ({
+    questionIndex: i, selectedAnswer: r.sel,
+    seen: r.doc ? !!r.doc.seen : false, timeSpentSeconds: r.doc ? (Number(r.doc.timeSpentSeconds) || 0) : 0, marked: r.doc ? !!r.doc.marked : false
+  }));
+}
+function tmsStampDoc(def, i, doc){
+  const q = def.questions[i];
+  doc.qid = qidOf(q, i);
+  doc.oid = Number.isInteger(doc.selectedAnswer) ? (oidsOf(q, i)[doc.selectedAnswer] || null) : null;
+  return doc;
+}
+function tmsCorrectionInfo(a){
+  if(!a || !Array.isArray(a.correctionIds) || !a.correctionIds.length) return null;
+  // why it changed: short lines written by the correction (attempt.correctionLog = [{cid, at, lines[]}]); oldest first, max 10
+  const lines = [];
+  (Array.isArray(a.correctionLog) ? a.correctionLog.slice().sort((x, y) => (Number(x && x.at) || 0) - (Number(y && y.at) || 0)) : [])
+    .forEach(e => { if(e && Array.isArray(e.lines)) e.lines.forEach(l => { if(typeof l === 'string' && lines.length < 10) lines.push(l); }); });
+  return { origScore: a.scoreOriginal, origTotal: a.totalOriginal, score: a.score, total: a.total, lines };
+}
+function tmsCorrectionText(c, admin){
+  const pct = (Number(c.total) > 0) ? Math.round((Number(c.score) / Number(c.total)) * 1000) / 10 : null;
+  let delta = '';
+  if(typeof c.origScore === 'number' && typeof c.score === 'number'){ const d = Math.round((c.score - c.origScore) * 100) / 100; delta = ' (' + (d >= 0 ? '+' : '\u2212') + fmtMarks(Math.abs(d)) + ')'; }
+  const same = typeof c.origScore === 'number' && c.origScore === c.score && c.origTotal === c.total;
+  const head = same ? (admin ? 'Answers were re-checked after an assessment correction. The score did not change.' : 'Your answers were re-checked after an assessment correction. Your score did not change.')
+                    : (admin ? 'This result was corrected after an assessment correction.' : 'Your result has been updated following an assessment correction.');
+  const line = same ? ('Score unchanged: ' + fmtMarks(c.score) + '/' + fmtMarks(c.total) + (pct != null ? ' \u00b7 ' + pct + '%' : ''))
+                    : ('Original ' + fmtMarks(c.origScore) + '/' + fmtMarks(c.origTotal) + ' \u2192 Corrected ' + fmtMarks(c.score) + '/' + fmtMarks(c.total) + delta + (pct != null ? ' \u00b7 ' + pct + '%' : ''));
+  return { head, line, lines: c.lines || [] };
+}
+/* Shuffle Questions: display order -> definition index. Random per attempt launch; kept in the local attempt record for resume. */
+function tmsNewOrder(n){
+  const o = []; for(let i = 0; i < n; i++) o.push(i);
+  const r = tmsRandBytes(n * 4);
+  for(let i = n - 1; i > 0; i--){
+    const v = ((r[i*4] << 24) >>> 0) + (r[i*4+1] << 16) + (r[i*4+2] << 8) + r[i*4+3];
+    const j = Math.floor((v / 4294967296) * (i + 1));
+    const t = o[i]; o[i] = o[j]; o[j] = t;
+  }
+  return o;
+}
+function tmsIsPerm(o, n){
+  if(!Array.isArray(o) || o.length !== n) return false;
+  const seen = {}; for(const x of o){ if(!Number.isInteger(x) || x < 0 || x >= n || seen[x]) return false; seen[x] = 1; }
+  return true;
 }
 function buildTestDef(t){
   let questions = null, parsedCorrect = null, parsedWrong = null;
@@ -2649,7 +2767,10 @@ function buildTestDef(t){
   const def = {
     engine: true, questions, perCorrect, perWrong,
     durationMin: typeof t.durationMinutes === 'number' ? t.durationMinutes : (parseInt(t.duration, 10) || 0),
-    layout: t.answerButtonLayout || 'grid2x2'
+    layout: t.answerButtonLayout || 'grid2x2',
+    shuffle: t.shuffleQuestions === true,   // Category 3 setting: random question ORDER per attempt (options are never shuffled)
+    // Per-question timer (Live/Regular only — launchTestPlayer ignores it for Practice). 0 = off.
+    perQuestionSec: (typeof t.perQuestionSeconds === 'number' && t.perQuestionSeconds >= 5) ? Math.round(t.perQuestionSeconds) : 0
   };
   const sum = questions.reduce((s,q)=> s + (typeof q.marks === 'number' ? q.marks : perCorrect), 0);
   def.fullMarks = typeof t.totalMarks === 'number' ? t.totalMarks : Math.round(sum*100)/100;
@@ -2657,7 +2778,9 @@ function buildTestDef(t){
 }
 function playerMeta(t, def, durationMin){
   return { title: t.title || 'Test', subject: t.subject || '', correctMark: def.perCorrect, wrongMark: def.perWrong,
-           duration: durationMin, answerButtonLayout: def.layout };
+           duration: durationMin, answerButtonLayout: def.layout,
+           perQuestionSeconds: testKind(t) === 'practice' ? 0 : (def.perQuestionSec || 0),
+           hidePdf: t.allowPdf !== true };   // Save as PDF button is shown to students only when Admin switched it on (allowPdf === true)
 }
 
 /* Score = marks for correct − deductions for wrong; unanswered = 0.
@@ -2712,7 +2835,7 @@ async function createNewAttempt(t, def){
   const lw = liveWindowState(t);
   if(!lw.open) throw tmsErr('window', lw.msg);
 
-  const attemptNumber = list.length + 1;
+  const attemptNumber = nextFreeAttemptNumber(list);
   const id = attemptDocId(uid, t.id, attemptNumber);
   const ref = db.collection(COL.testAttempts).doc(id);
   try{
@@ -2782,7 +2905,8 @@ function attemptToView(a, def, extra){
   return {
     kind: 'attempt', attemptNumber: a.attemptNumber || 0, label: attemptLabel(a.attemptNumber || 1),
     submittedAtMs: tsToMs(a.submittedAt), score: a.score, total: a.total, correct: a.correct, wrong: a.wrong, skipped: a.skipped,
-    questionCount: a.questionCount || def.questions.length, answers: Array.isArray(a.answers) ? a.answers : [],
+    questionCount: a.questionCount || def.questions.length, answers: resolvedAnswerDocs(def, a.answers),
+    correction: tmsCorrectionInfo(a),
     studentName: extra.studentName || ''
   };
 }
@@ -2793,7 +2917,7 @@ function practiceHistory(t){
 function practiceRecordToView(r, def){
   return { kind:'practice', attemptNumber:0, label:'Practice', submittedAtMs:r.submittedAtMs, score:r.score, total:r.total,
            correct:r.correct, wrong:r.wrong, skipped:r.skipped, questionCount:r.questionCount || def.questions.length,
-           answers: r.answers || [], studentName:'' };
+           answers: resolvedAnswerDocs(def, r.answers), studentName:'' };
 }
 
 /* -------- full-screen frame shared by the player and the review -------- */
@@ -2827,9 +2951,15 @@ function openAttemptReview(t, def, view, opts){
     return;
   }
   const sub = view.studentName ? ('Student: ' + view.studentName + ' · ' + view.label) : view.label;
-  const { overlay, frame, closeBtn } = openFullscreenFrame(t.title || 'Test', sub);
+  const { overlay, frame, closeBtn, bar } = openFullscreenFrame(t.title || 'Test', sub);
+  if(view.correction){
+    const ct = tmsCorrectionText(view.correction, !!opts.admin);
+    bar.insertAdjacentElement('afterend', el(`<div class="corr-banner"><b>${esc(ct.head)}</b><span>${esc(ct.line)}</span>${ct.lines.length ? '<ul class="corr-why">' + ct.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>' : ''}</div>`));
+  }
   const boot = { mode:'review', review:view, durationMin:0, fullMarks:def.fullMarks, perCorrect:def.perCorrect, perWrong:def.perWrong };
-  frame.srcdoc = buildTestHTML(playerMeta(t, def, 0), def.questions, boot);
+  const pm = playerMeta(t, def, 0);
+  if(opts.admin) pm.hidePdf = false;   // Admin reviewing a student's attempt always keeps Save as PDF
+  frame.srcdoc = buildTestHTML(pm, def.questions, boot);
   closeBtn.addEventListener('click', () => { overlay.remove(); if(opts.onExit) opts.onExit(); });
 }
 
@@ -2843,7 +2973,8 @@ function openAttemptReview(t, def, view, opts){
 function openTestPreview(draft){
   const meta = { title: draft.title || 'Untitled test', subject: draft.subject || '',
                  correctMark: draft.meta.correctMark, wrongMark: draft.meta.wrongMark,
-                 duration: draft.meta.duration || 0, answerButtonLayout: draft.meta.answerButtonLayout };
+                 duration: draft.meta.duration || 0, answerButtonLayout: draft.meta.answerButtonLayout,
+                 perQuestionSeconds: draft.meta.perQuestionSeconds || 0 };
   const fullMarks = Math.round((draft.questions.length * (draft.meta.correctMark||0)) * 100) / 100;
   const boot = { mode:'preview', durationMin: meta.duration, fullMarks,
                  perCorrect: draft.meta.correctMark, perWrong: -Math.abs(draft.meta.wrongMark||0) };
@@ -3140,15 +3271,17 @@ async function tmsAfterLogin(){
 function launchTestPlayer(t, def, opts){
   opts = opts || {};
   if(TMS_ACTIVE) return false;                 // never two attempts at once
+  if(t.correctionPending){ toast('This test is being updated by your teacher. Please try again in a few minutes.'); return false; }
   const uid = CURRENT_USER.uid;
   const kind = testKind(t);
   const isPractice = kind === 'practice';
   const n = def.questions.length;
-  const durationMin = isPractice ? 0 : def.durationMin;   // Practice is untimed (matches the builder's "Practice (no timer)")
+  const perQ = (!isPractice && def.perQuestionSec > 0) ? def.perQuestionSec : 0;   // per-question countdown replaces the overall timer
+  const durationMin = (isPractice || perQ) ? 0 : def.durationMin;   // Practice is untimed (matches the builder's "Practice (no timer)")
   let attempt = opts.attempt || null;   // existing in-progress attempt (resume) or the one created on Start
   let rt = null;                        // { startedMs, offset, violations } — timer basis + local violation counter
   let finished = false, submitting = false, starting = false, finishedView = null;
-  let lastState = { cur:0, answers:new Array(n).fill(null), seen:new Array(n).fill(false), timeSpent:new Array(n).fill(0), marked:new Array(n).fill(false) };
+  let lastState = { cur:0, answers:new Array(n).fill(null), seen:new Array(n).fill(false), timeSpent:new Array(n).fill(0), marked:new Array(n).fill(false), qStartMs:0 };
   let leftAt = 0;                       // set when the page goes hidden; the violation is counted when it comes back
   let autoModalPending = false;         // show "TEST AUTO-SUBMITTED" once the auto-submit has really completed
   let fsWasIn = false, fsPending = false;
@@ -3164,6 +3297,9 @@ function launchTestPlayer(t, def, opts){
     durationMin, fullMarks: def.fullMarks, perCorrect: def.perCorrect, perWrong: def.perWrong, resume: null
   };
   const deadlineFor = () => durationMin > 0 ? (rt.startedMs - rt.offset + durationMin*60000) : 0;
+  // Shuffle Questions: `order[displayPosition] = definition index`, drawn fresh for every launch, then kept in the local attempt record
+  // (same device: refresh / reopen / resume keep it). Stored answers and scoring always stay in DEFINITION order (see handleSubmit).
+  let order = def.shuffle ? tmsNewOrder(n) : null;
 
   if(attempt){
     const local = tmsLsGet(tmsAttemptKey(attempt.id));
@@ -3172,7 +3308,9 @@ function launchTestPlayer(t, def, opts){
     // deleted and the student later restarted reuses the same document id, so the id alone is not enough.
     const ok = !!(local && local.attemptId === attempt.id && local.studentId === uid && local.testId === t.id &&
                   Array.isArray(local.answers) && local.answers.length === n &&
-                  (serverStartMs == null || Math.abs((Number(local.startedAtMs) || 0) - serverStartMs) < 1000));
+                  (serverStartMs == null || Math.abs((Number(local.startedAtMs) || 0) - serverStartMs) < 1000) &&
+                  (!def.shuffle || tmsIsPerm(local.order, n)));
+    if(ok && def.shuffle) order = local.order;
     const startedMs = serverStartMs || (ok && local.startedAtMs) || Date.now();
     rt = {
       startedMs, offset: (ok && typeof local.clockOffsetMs === 'number') ? local.clockOffsetMs : 0,
@@ -3186,16 +3324,25 @@ function launchTestPlayer(t, def, opts){
       // timeSpent doesn't gate `ok` above — an attempt saved before this feature existed still
       // restores its answers/position normally and simply starts every question's time at 0.
       timeSpent: tmsCleanTimeSpent(ok ? local.timeSpent : null, n),
-      marked: tmsCleanMarked(ok ? local.marked : null, n)
+      marked: tmsCleanMarked(ok ? local.marked : null, n),
+      qStartMs: (ok && Number(local.qStartMs) > 0) ? Number(local.qStartMs) : 0
     };
-    boot.resume = { answers, seen: lastState.seen, cur: lastState.cur, deadlineMs: deadlineFor(), restored: ok,
+    if(perQ && !(lastState.qStartMs > 0)){
+      // The device lost the saved position: never hand out fresh question time. Assume the schedule ran without early "Next" taps
+      // (server start time + whole question slots) — the player then skips whatever has already run out.
+      const devStart = rt.startedMs - rt.offset, slot = perQ * 1000;
+      const idx = Math.min(n - 1, Math.floor(Math.max(0, Date.now() - devStart) / slot));
+      if(idx >= lastState.cur){ lastState.cur = idx; lastState.qStartMs = devStart + idx * slot; }
+      else lastState.qStartMs = Date.now();
+    }
+    boot.resume = { answers, seen: lastState.seen, cur: lastState.cur, deadlineMs: deadlineFor(), restored: ok, qStartMs: lastState.qStartMs,
                     timeSpent: lastState.timeSpent, marked: lastState.marked,
                     // violations already reached the limit before the page was reloaded/killed -> finish it now
                     autoSubmit: rt.violations >= MAX_TEST_SCREEN_VIOLATIONS ? 'violations' : '' };
   }
 
   const { overlay, frame, closeBtn, bar } = openFullscreenFrame(t.title || 'Test', boot.attemptLabel);
-  frame.srcdoc = buildTestHTML(playerMeta(t, def, durationMin), def.questions, boot);
+  frame.srcdoc = buildTestHTML(playerMeta(t, def, durationMin), order ? order.map(j => def.questions[j]) : def.questions, boot);
   const post = m => { try{ frame.contentWindow.postMessage(Object.assign({ tms:1 }, m), '*'); }catch(e){} };
   const on = (bucket, target, type, fn, o) => { target.addEventListener(type, fn, o); bucket.push(() => target.removeEventListener(type, fn, o)); };
 
@@ -3205,13 +3352,14 @@ function launchTestPlayer(t, def, opts){
     tmsLsSet(tmsAttemptKey(attempt.id), {
       attemptId: attempt.id, studentId: uid, testId: t.id, attemptNumber: attempt.attemptNumber,
       startedAtMs: rt.startedMs, clockOffsetMs: rt.offset, violations: rt.violations,
-      cur: lastState.cur, answers: lastState.answers, seen: lastState.seen, timeSpent: lastState.timeSpent, marked: lastState.marked, savedAt: Date.now()
+      cur: lastState.cur, answers: lastState.answers, seen: lastState.seen, timeSpent: lastState.timeSpent, marked: lastState.marked, qStartMs: lastState.qStartMs || 0, order: order, savedAt: Date.now()
     });
   }
   function saveLocal(m){
     const answers = tmsCleanAnswers(m.answers, n);
     lastState = { cur: Number.isInteger(m.cur) ? m.cur : 0, answers, seen: tmsCleanSeen(m.seen, n, answers),
-                  timeSpent: tmsCleanTimeSpent(m.timeSpent, n), marked: tmsCleanMarked(m.marked, n) };
+                  timeSpent: tmsCleanTimeSpent(m.timeSpent, n), marked: tmsCleanMarked(m.marked, n),
+                  qStartMs: Number(m.qStartMs) > 0 ? Number(m.qStartMs) : 0 };
     writeLocal();
   }
 
@@ -3350,7 +3498,7 @@ function launchTestPlayer(t, def, opts){
   }
 
   async function handleSubmit(m){
-    if(finished){ post({ type:'submitted', view: finishedView }); return; }
+    if(finished){ post({ type:'submitted', view: finishedView, questions: order ? def.questions : undefined }); return; }
     if(submitting) return;
     submitting = true;
     try{
@@ -3360,8 +3508,11 @@ function launchTestPlayer(t, def, opts){
       const marked = tmsCleanMarked(m.marked, n);
       // Per-question timing AND the bookmark flag both ride in the SAME answer entries the
       // existing submission already writes — no separate document, no separate Firestore write.
-      const answerDocs = answers.map((a,i)=> ({ questionIndex:i, selectedAnswer:a, seen: !!seen[i], timeSpentSeconds: timeSpent[i], marked: marked[i] }));
-      const result = computeTestResult(def, answers);
+      // The player works in DISPLAY order; everything stored or scored is in DEFINITION order (slot j = question j), stamped with stable ids.
+      const toDef = (arr, fill) => { if(!order) return arr; const out = new Array(n).fill(fill); order.forEach((j, i) => { out[j] = arr[i]; }); return out; };
+      const dAnswers = toDef(answers, null), dSeen = toDef(seen, false), dTime = toDef(timeSpent, 0), dMarked = toDef(marked, false);
+      const answerDocs = dAnswers.map((a,i)=> tmsStampDoc(def, i, { questionIndex:i, selectedAnswer:a, seen: !!dSeen[i], timeSpentSeconds: dTime[i], marked: dMarked[i] }));
+      const result = computeTestResult(def, dAnswers);
       let view;
       if(isPractice){
         const rec = { id:'p'+Date.now(), submittedAtMs:Date.now(), score:result.score, total:result.total, correct:result.correct,
@@ -3376,7 +3527,8 @@ function launchTestPlayer(t, def, opts){
       }
       finished = true; finishedView = view;
       if(!isPractice){ tmsDropUnfinished(attempt.id); endActiveMode(); }   // review unlocks, Close returns, wake lock + fullscreen released
-      post({ type:'submitted', view });
+      // the review is ALWAYS in the teacher's (definition) order — same numbering as History / Admin / correction messages; the player swaps its list when `questions` is sent
+      post({ type:'submitted', view, questions: order ? def.questions : undefined });
       if(autoModalPending){ autoModalPending = false; showWarn('auto'); }
     }catch(err){
       console.error('[test-engine] submit failed:', err);
@@ -3456,18 +3608,20 @@ function openTestHub(t, ctx){
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px">
         <div style="font-size:11px;color:var(--text-muted)">✓ ${o.correct} correct · ✗ ${o.wrong} wrong · — ${o.skipped} unanswered</div>
         ${o.rv ? `<button class="btn-sm btn-ghost" data-rv="${esc(o.rv)}">Review</button>` : ''}
-      </div></div>`;
+      </div>
+      ${o.corr ? `<div style="margin-top:5px;font-size:11px;color:var(--accent)">✎ ${esc(tmsCorrectionText(o.corr, false).line)}</div>` : ''}</div>`;
   }
 
   function paint(list){
-    const dur = (!isPractice && def.durationMin) ? (' · ' + def.durationMin + ' min') : '';
+    if(t.correctionPending){ body.innerHTML = `<div class="empty-state">⏳ This test is being updated by your teacher.<br>Results and review will be back in a few minutes.</div>`; return; }
+    const dur = (!isPractice && def.perQuestionSec) ? (' · ' + def.perQuestionSec + ' s/question') : ((!isPractice && def.durationMin) ? (' · ' + def.durationMin + ' min') : '');
     const lw = liveWindowState(t);
     let inprogExpired = false;
     let inprog = null;
     let html = `<div class="card">
       <div style="font-size:16px;font-weight:700">${esc(t.title || 'Untitled test')}</div>
       <div class="item-meta">${esc(t.subject || '')}${t.subject ? ' · ' : ''}${def.questions.length} Qs${dur} · Full marks ${esc(fmtMarks(def.fullMarks))}</div>
-      <div class="item-badges" style="margin-top:6px"><span class="badge badge-accent">${km.icon} ${km.label}</span></div>
+      ${kind === 'regular' ? '' : `<div class="item-badges" style="margin-top:6px"><span class="badge badge-muted">${km.icon} ${km.label}</span></div>`}
       ${(lw.configured && kind === 'live') ? `<div class="hint" style="margin-top:8px;font-size:12px;color:var(--text-muted)">Start window: ${esc(fmtDateTime(lw.start))}${lw.end ? ' → ' + esc(fmtDateTime(lw.end)) : ''}</div>` : ''}
     </div>`;
 
@@ -3498,7 +3652,7 @@ function openTestHub(t, ctx){
           <button class="btn btn-primary" id="hubResume">RESUME ATTEMPT</button></div>`;
       }
       html += done.length
-        ? done.slice().reverse().map(a => histRow({ label:attemptLabel(a.attemptNumber), ms:tsToMs(a.submittedAt), score:a.score, total:a.total, correct:a.correct, wrong:a.wrong, skipped:a.skipped, rv: inprog ? '' : a.id })).join('')
+        ? done.slice().reverse().map(a => histRow({ label:attemptLabel(a.attemptNumber), ms:tsToMs(a.submittedAt), score:a.score, total:a.total, correct:a.correct, wrong:a.wrong, skipped:a.skipped, rv: inprog ? '' : a.id, corr: tmsCorrectionInfo(a) })).join('')
         : (inprog ? '' : `<div class="empty-state" style="padding:14px 0">You haven\u2019t attempted this test yet.</div>`);
       if(legacy.length){
         html += `<div class="card-title" style="margin:14px 0 4px;font-size:12px">Earlier results (before attempt history)</div>`;
@@ -3523,14 +3677,14 @@ function openTestHub(t, ctx){
 
     const startBtn = $('#hubStart', body);
     if(startBtn) startBtn.addEventListener('click', () => {
-      play({ attemptNumber: isPractice ? 0 : list.length + 1 });
+      play({ attemptNumber: isPractice ? 0 : nextFreeAttemptNumber(list) });
     });
     const resumeBtn = $('#hubResume', body);
     if(resumeBtn) resumeBtn.addEventListener('click', () => {
       const ip = list.find(a => a.status === 'in-progress');
       play({ attempt: ip });
     });
-    $all('[data-rv]', body).forEach(b => b.addEventListener('click', () => {
+    $all('[data-rv]', body).forEach(b => b.addEventListener('click', async () => {
       const id = b.dataset.rv;
       if(isPractice){
         const r = practiceHistory(t).find(x => x.id === id);
@@ -3538,7 +3692,13 @@ function openTestHub(t, ctx){
       } else {
         const a = list.find(x => x.id === id);
         if(list.some(x => x.status === 'in-progress')){ toast('Review is locked while a test attempt is in progress.'); return; }
-        if(a) openAttemptReview(t, def, attemptToView(a, def, { studentName: (CURRENT_PROFILE && CURRENT_PROFILE.fullName) || '' }));
+        if(!a) return;
+        // One fresh read of the test: a correction may have started or finished since this sheet opened (never review old data with a new key, or the reverse)
+        let t2 = t, def2 = def;
+        try{ const snap = await db.collection(COL.tests).doc(t.id).get(); if(snap.exists){ t2 = Object.assign({ id: t.id }, snap.data()); def2 = getTestDef(t2); } }catch(e){}
+        if(t2.correctionPending){ toast('This test is being updated by your teacher. Please try again in a few minutes.'); return; }
+        if(tsToMs(t2.updatedAt) !== tsToMs(t.updatedAt)){ toast('This test was just updated — refreshing your results.'); refresh(); return; }
+        openAttemptReview(t2, def2, attemptToView(a, def2, { studentName: (CURRENT_PROFILE && CURRENT_PROFILE.fullName) || '' }));
       }
     }));
   }
@@ -3568,9 +3728,9 @@ function renderTestsTab(container){
   container.appendChild(subjectRow);
   const filterRow = el(`<div class="tab-filter">
     <button data-f="all">All</button>
-    <button data-f="live">🔴 Live</button>
-    <button data-f="regular">⏱ Regular</button>
-    <button data-f="practice">📚 Practice</button>
+    <button data-f="live">${icon('live',13,'ic-k ic-live')}Live</button>
+    <button data-f="regular">${icon('stopwatch',13,'ic-k')}Regular</button>
+    <button data-f="practice">${icon('practice',13,'ic-k')}Practice</button>
   </div>`);
   container.appendChild(filterRow);
   const countLbl = el(`<div class="count" style="margin:-4px 0 8px"></div>`);
@@ -3633,6 +3793,9 @@ function renderTestsTab(container){
       // announcements/banners. The rules' own `list` gate already enforces this server-side —
       // this is a defensive second layer, not a new read.
       allTests = items.filter(t => t.active !== false);
+      // Fixed default order (no student-facing sort control): most recently activated by the admin first.
+      // Tests never re-activated fall back to their creation time (createdAt), so old tests need no migration.
+      allTests.sort((a,b)=> ((tsToMs(b.activatedAt)||tsToMs(b.createdAt)||0) - (tsToMs(a.activatedAt)||tsToMs(a.createdAt)||0)));
       applyFilter();
     }, ()=>{ listBox.innerHTML = '<div class="empty-state">Could not load — check your connection.</div>'; });
     trackUnsub(unsub);
@@ -3685,26 +3848,28 @@ function renderTestList(box, tests, ctx, opts){
   tests.forEach(t=>{
     const kind = testKind(t), km = TEST_KIND_META[kind];
     const def = getTestDef(t);
-    let badges = `<span class="badge badge-accent">${km.icon} ${km.label}</span>`;
+    // Regular is the default type: NO badge (absence = Regular). Live / Practice keep a quiet badge; the score is the highlighted one.
+    let badges = (kind === 'regular') ? '' : `<span class="badge badge-muted">${km.icon} ${km.label}</span>`;
     if(def.engine && kind !== 'practice'){
       const list = ctx.attempts(t.id);
       const done = list.filter(a => a.status === 'completed');
       const last = done[done.length-1];
       badges += `<span class="badge badge-muted">Attempts ${list.length}/${TEST_MAX_ATTEMPTS}</span>`;
+      if(t.correctionPending) badges += `<span class="badge badge-paid">Updating results…</span>`;
+      if(last && !t.correctionPending) badges += `<span class="badge badge-accent badge-score">${esc(fmtMarks(last.score))}/${esc(fmtMarks(last.total))}</span>`;   // marks obtained: highlighted, right after the attempt count
       if(list.some(a => a.status === 'in-progress')) badges += `<span class="badge badge-paid">Unfinished</span>`;
-      if(last) badges += `<span class="badge badge-muted">${esc(fmtMarks(last.score))}/${esc(fmtMarks(last.total))}</span>`;
     } else if(!def.engine){
       const lg = ctx.legacy(t.id); const r = lg[lg.length-1];
-      if(r) badges += `<span class="badge badge-muted">${esc(r.score)}/${esc(r.total)}</span>`;
+      if(r) badges += `<span class="badge badge-accent badge-score">${esc(r.score)}/${esc(r.total)}</span>`;
     }
     const card = el(`
       <div class="item-card tap-card">
         <div class="item-top">
-          <div class="item-icon">${km.icon}</div>
+          <div class="item-icon">${km.iconLg}</div>
           <div class="item-info">
             <div class="item-title">${esc(t.title||'Untitled test')}</div>
-            <div class="item-meta">${esc(t.subject||'')}${t.duration?(' · '+t.duration+' min'):''}${t.questionCount?(' · '+t.questionCount+' Qs'):''}</div>
-            <div class="item-badges">${badges}</div>
+            <div class="item-meta">${esc(t.subject||'')}${t.perQuestionSeconds>0?(' · '+t.perQuestionSeconds+' s/Q'):(t.duration?(' · '+t.duration+' min'):'')}${t.questionCount?(' · '+t.questionCount+' Qs'):''}</div>
+            ${badges ? `<div class="item-badges">${badges}</div>` : ''}
           </div>
         </div>
       </div>`);
@@ -3750,7 +3915,7 @@ function renderNotesTab(container){
   const filterRow = el(`<div class="tab-filter">
     <button data-f="all">All</button>
     <button data-f="study">Notes</button>
-    <button data-f="assignment">Assignments</button>
+    <button data-f="assignment">Worksheets</button>
   </div>`);
   container.appendChild(filterRow);
   const listBox = el(`<div><div class="spinner"></div></div>`);
@@ -3791,7 +3956,7 @@ function renderNotesList(box, items){
             <div class="item-meta">${esc(n.subject||'')}${n.size?(' · '+n.size):''}</div>
             <div class="item-badges">
               <span class="badge ${n.fileType==='assignment'?'badge-accent':n.downloadable?'badge-free':'badge-paid'}">
-                ${n.fileType==='assignment'?'Assignment':n.downloadable?'Downloadable':'View-only'}
+                ${n.fileType==='assignment'?'Worksheet':n.downloadable?'Downloadable':'View-only'}
               </span>
             </div>
           </div>
@@ -3839,14 +4004,17 @@ function loadActiveBatchesInto(selectEl){
 }
 
 function openPdfViewer(n){
+  // Notes / study material open FULL SCREEN (not a half-height sheet): same layout as openFullscreenFrame(), but with the
+  // original #closePdf id so the Android Back-button layer handling (closeLayer) keeps working unchanged.
   const overlay = el(`
-    <div class="overlay open">
-      <div class="sheet" style="padding:0;max-height:96vh;display:flex;flex-direction:column">
-        <div style="padding:10px 12px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border-soft)">
+    <div class="overlay open" style="align-items:stretch;justify-content:stretch">
+      <div style="background:var(--bg);width:100%;height:100%;min-height:0;display:flex;flex-direction:column;
+        padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)">
+        <div style="padding:10px 12px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border-soft);flex-shrink:0">
           <button class="btn btn-ghost btn-sm" id="closePdf">${icon('close',15)}<span>Close</span></button>
-          <div style="font-size:12px;font-weight:600;flex:1">${esc(n.title||'')}</div>
+          <div style="font-size:12px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(n.title||'')}</div>
         </div>
-        <iframe style="width:100%;height:76vh;border:none;background:#fff" src="https://drive.google.com/file/d/${esc(n.driveId)}/preview" allow="autoplay"></iframe>
+        <iframe style="width:100%;flex:1 1 0;min-height:0;border:none;background:#fff" src="https://drive.google.com/file/d/${esc(n.driveId)}/preview" allow="autoplay"></iframe>
       </div>
     </div>`);
   document.body.appendChild(overlay);
@@ -3969,7 +4137,11 @@ function renderProfileTab(container){
   `));
   // Fields open only after an explicit Edit tap — the button then becomes Save Changes for that
   // same tap-to-save action. Prevents an accidental change while just browsing the profile screen.
-  const pfEditableIds = ['pfFullName','pfPhone','pfClass','pfSchool','pfGName','pfGPhone','pfDob','pfAddress'];
+  // Guardian phone given at registration stays fixed for the student (like Email / Batch): it is never opened by Edit and is never
+  // sent in the save. Only an admin can change it (Firestore Rules enforce the same). If it was left blank at registration it stays
+  // editable, so it can be filled in once.
+  const gPhoneLocked = String(p.guardianPhone || '').trim() !== '';
+  const pfEditableIds = ['pfFullName','pfPhone','pfClass','pfSchool','pfGName', ...(gPhoneLocked ? [] : ['pfGPhone']), 'pfDob','pfAddress'];
   let pfEditing = false;
   $('#pfSaveBtn', container).addEventListener('click', async ()=>{
     const btn = $('#pfSaveBtn', container);
@@ -3987,18 +4159,18 @@ function renderProfileTab(container){
     if(!nameCheck.ok){ showErr(nameCheck.error); return; }
     const phoneCheck = validateIndianMobile($('#pfPhone', container).value);
     if(!phoneCheck.ok){ showErr(phoneCheck.error); return; }
-    const gPhoneCheck = validateIndianMobile($('#pfGPhone', container).value, {optional:true});
+    const gPhoneCheck = gPhoneLocked ? { ok: true } : validateIndianMobile($('#pfGPhone', container).value, {optional:true});
     if(!gPhoneCheck.ok){ showErr('Guardian phone: ' + gPhoneCheck.error); return; }
     const updates = {
       fullName: nameCheck.value,
       phone: phoneCheck.value,
       class: $('#pfClass', container).value.trim(),
       guardianName: $('#pfGName', container).value.trim(),
-      guardianPhone: gPhoneCheck.value,
       dob: $('#pfDob', container).value,
       address: $('#pfAddress', container).value.trim(),
       school: $('#pfSchool', container).value.trim(),
     };
+    if(!gPhoneLocked) updates.guardianPhone = gPhoneCheck.value;   // a locked value is never read from the form or written
     btn.disabled = true; btn.textContent = 'Saving…';
     try{
       await db.collection(COL.students).doc(CURRENT_USER.uid).update(updates);
@@ -4125,8 +4297,8 @@ function buildTestHTML(meta, questions, boot){
   // project already uses for the outer template's own closing tags.
   const jsSafe = v => JSON.stringify(v).replace(/<\/script/gi, '<\\/script');
   const qData = jsSafe(questions);
-  const correctMark = meta.correctMark ?? 4;
-  const wrongMark = meta.wrongMark ?? -1;
+  const correctMark = meta.correctMark ?? 1;
+  const wrongMark = meta.wrongMark ?? 0;
   const layout = meta.answerButtonLayout || 'grid2x2';
   const layoutClass = layout==='horizontal' ? 'layout-h' : layout==='vertical' ? 'layout-v' : 'layout-grid';
   const bootData = jsSafe(boot || { mode:'practice', durationMin: meta.duration||0, fullMarks: 0, perCorrect: correctMark, perWrong: wrongMark, resume: null });
@@ -4134,7 +4306,7 @@ function buildTestHTML(meta, questions, boot){
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <script>window.MathJax={tex:{inlineMath:[['$','$']],displayMath:[['$$','$$']]}};<\/script>
 <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" defer><\/script>
-<style>${TMS_PLAYER_CSS}</style></head>
+<style>${TMS_PLAYER_CSS}</style>${meta.hidePdf ? '<style>.pdf-actions{display:none !important}</style>' : ''}</head>
 <body oncontextmenu="return false">
 ${TMS_PLAYER_BODY}
 <script>['copy','cut','selectstart','dragstart'].forEach(function(ev){document.addEventListener(ev,function(e){var t=e.target&&e.target.nodeType===3?e.target.parentElement:e.target;if(t&&t.closest&&t.closest('input,textarea'))return;e.preventDefault();},true);});<\/script>
@@ -4145,6 +4317,7 @@ const LAYOUT_CLASS = '${layoutClass}';
 const TITLE = ${jsSafe(meta.title||'Test')};
 const SUBJECT = ${jsSafe(meta.subject||'')};
 const DURATION_MIN = ${meta.duration||0};
+const PER_Q = ${Number(meta.perQuestionSeconds) > 0 ? Math.round(Number(meta.perQuestionSeconds)) : 0};
 const BOOT = ${bootData};
 <\/script>
 <script>(${tmsPlayerMain.toString()})();<\/script>
@@ -4155,7 +4328,7 @@ const BOOT = ${bootData};
    11) ADMIN APP — lives in admin.js, fetched on demand (admin sessions only)
    ----------------------------------------------------------------
    renderScreen() is the ONLY place that touches it: when STATE.screen === 'admin' and renderAdminShell() is not
-   defined yet, loadAdminCode() appends <script src="admin.js"> once, then renders again. Students never load it.
+   defined yet, loadAdminCode() appends <script src="assets/js/admin.js"> once, then renders again. Students never load it.
    admin.js is a plain classic script (global scope shared with this one); service-worker.js serves every same-origin
    .js network-first, so a deploy can never mix a new index.html with a stale admin.js.
    ================================================================ */
@@ -4167,7 +4340,7 @@ function loadAdminCode(){
   if(!ADMIN_CODE_PROMISE){
     ADMIN_CODE_PROMISE = new Promise((resolve, reject)=>{
       const s = document.createElement('script');
-      s.src = 'admin.js';
+      s.src = 'assets/js/admin.js';
       s.onload  = ()=> (typeof renderAdminShell === 'function') ? resolve() : reject(new Error('admin.js loaded but is incomplete'));
       s.onerror = ()=> reject(new Error('Could not download the admin panel'));
       document.head.appendChild(s);

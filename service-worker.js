@@ -8,8 +8,8 @@
 // resilience. Firebase, Firestore's realtime channel, Google Drive,
 // YouTube, and MathJax's CDN are never touched by this file at all.
 
-const CACHE_NAME = 'atomic-minds-v13'; // v13: styles.css / tms-player.js split out of index.html and always fetched fresh (see isAppCode below); bump wipes caches that older workers filled. v12: manifest background colour now matches the new icon
-const STATIC_ASSETS = ['./manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE_NAME = 'atomic-minds-v14'; // v14: files reorganised into assets/{css,js,icons,img}/ (paths below changed; bump wipes caches holding the old paths). v13: styles.css / tms-player.js split out of index.html and always fetched fresh (see isAppCode below); bump wipes caches that older workers filled. v12: manifest background colour now matches the new icon
+const STATIC_ASSETS = ['./manifest.json', './assets/icons/icon-192.png', './assets/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -90,7 +90,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App code that index.html loads (styles.css, tms-player.js, any future .js/.css split out of it) must
+  // App code that index.html loads (assets/css/styles.css, assets/js/tms-player.js, assets/js/admin.js, any future .js/.css) must
   // behave like the app shell: ALWAYS revalidated with the network, never served from this worker's cache,
   // otherwise a deployment would show new HTML with stale CSS/JS. cache:'no-cache' also bypasses the
   // browser's own HTTP cache freshness window (a cheap 304 when nothing changed). The worker script
