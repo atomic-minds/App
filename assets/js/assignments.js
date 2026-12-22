@@ -71,7 +71,7 @@ function renderAssignmentsTab(container){
       const s = subs[a.id], done = s && s.status !== 'writing';
       const ends = asgEnds(a, s), over = !done && ends && Date.now() > ends.upload;
       const state = !done ? (over ? '<span class="badge badge-live">Time over</span>' : '')
-        : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : '<span class="badge badge-free">Submitted</span>';
+        : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : s.linesDone || s.sirLines ? '<span class="badge badge-free">Submitted</span>' : '<span class="badge badge-paid">Draw lines</span>';
       const label = done ? 'View' : over ? '' : s ? 'Continue' : 'Start';
       const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(a.title)}</div>
         <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.mode==='timed' ? `<span>${a.writeMinutes} min</span>` : ''}${state}</div></div>
@@ -136,6 +136,7 @@ async function openAssignment(a, sub, uid){
         const out = await asgCall({ action:'upload', assignmentId:a.id, files: await asgEncode(pick) });
         await ref.update({ status:'submitted', fileIds:out.fileIds, submittedAt: firebase.firestore.FieldValue.serverTimestamp() });
         clearInterval(timer); box.remove(); toast('Answers submitted');
+        openCopy(a, { status:'submitted' }, uid + '_' + a.id);
       }catch(e){
         console.error(e); busy = false; send.disabled = false; send.textContent = 'Submit answers';
         let msg = $('.asg-err', box); if(!msg){ msg = el('<div class="asg-err"></div>'); send.after(msg); }
@@ -163,22 +164,113 @@ function openCopy(a, sub, key, admin, done){
     ${admin ? `<div class="field"><label>Marks out of ${a.totalMarks}</label><input type="number" step="0.5" min="0" class="asg-mark" value="${sub.marks ?? ''}"></div>
       <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn btn-primary">Publish result</button>`
     : sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}
-    <div class="asg-down"></div><div class="asg-files">Loading copy…</div></div></div>`);
+    <div class="asg-down"></div><div class="asg-tools"></div><div class="asg-files">Loading copy…</div><div class="asg-foot"></div></div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
   const holder = $('.asg-files', box);
+  let marks = null;
   asgCall({ action:'getcopy', key }).then(o=>{
     holder.textContent = '';
     if(admin || a.allowPdfDownload) o.files.forEach((f,i)=>{
       const ext = f.type === 'application/pdf' ? 'pdf' : f.type.split('/')[1];
       $('.asg-down', box).appendChild(el(`<a class="btn-sm btn-ghost" download="${esc(a.title)}_${i+1}.${ext}" href="data:${f.type};base64,${f.data}">Download ${ext === 'pdf' ? 'PDF' : 'page ' + (i+1)}</a>`));
     });
-    return asgShowFiles(holder, o.files);
+    return asgShowFiles(holder, o.files).then(()=> asgAnnotate(box, a, sub, key, !!admin)).then(x=>{ marks = x; });
   }).catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the copy: ' + e.message; });
   if(admin) $('.btn-primary', box).addEventListener('click', ()=>{
     const m = $('.asg-mark', box).value, n = +m;
     if(m === '' || n < 0 || n > a.totalMarks) return toast('Check the marks');
-    db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('textarea', box).value.trim() })
+    if(!marks) return toast('Wait for the copy to load');
+    db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('textarea', box).value.trim(), lines:marks.lines, ink:marks.ink })
       .then(()=>{ box.remove(); toast('Published'); done(); }).catch(()=> toast('Couldn’t publish'));
+  });
+}
+
+// ---------- answer lines and red pen (positions only; the file is never changed) ----------
+const ASG_STAMPS = {   // hand-drawn shapes, centred on the tap
+  tick:'M-30 -2C-22 3 -15 13 -9 24C3 -3 21 -29 48 -46',
+  cross:'M-25 -27C-8 -8 8 9 27 25M24 -28C9 -12 -9 7 -26 28',
+  circle:'M22 -34C-12 -46 -54 -24 -50 6C-46 36 6 46 36 28C64 8 52 -30 8 -38'
+};
+function asgAnnotate(box, a, sub, key, admin){
+  if(!document.getElementById('asgHand')) document.head.appendChild(el('<link id="asgHand" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap">'));
+  const state = { lines:(sub.lines || []).slice(), ink:(sub.ink || []).slice() };
+  const editLines = admin || (sub.status === 'submitted' && !sub.linesDone);
+  const tools = $('.asg-tools', box), foot = $('.asg-foot', box), NS = 'http://www.w3.org/2000/svg';
+  let tool = admin ? 'scroll' : 'lines';
+  const imgs = Array.from($('.asg-files', box).children);
+  return Promise.all(imgs.map(n=> n.decode ? n.decode().catch(()=>{}) : null)).then(()=>{
+    const pages = imgs.map((img, p)=>{
+      const wrap = el('<div class="asg-page"><div></div></div>'), svg = document.createElementNS(NS,'svg');
+      const H = 1000 * (img.naturalHeight || img.height) / (img.naturalWidth || img.width || 1);
+      img.replaceWith(wrap); svg.setAttribute('viewBox', '0 0 1000 ' + H);
+      wrap.insertBefore(img, wrap.firstChild); wrap.insertBefore(svg, wrap.lastChild);
+      const pos = e=>{ const r = svg.getBoundingClientRect(); return [Math.round((e.clientX-r.left)/r.width*1000), Math.round((e.clientY-r.top)/r.height*H)]; };
+      let from = null, stroke = null;
+      wrap.addEventListener('pointerdown', e=>{
+        if(e.target.closest('.asg-line')) return;
+        from = pos(e);
+        if(tool === 'pen'){ stroke = { p, t:'pen', pts:from.slice() }; state.ink.push(stroke); wrap.setPointerCapture(e.pointerId); }
+      });
+      wrap.addEventListener('pointermove', e=>{ if(stroke){ stroke.pts.push(...pos(e)); paint(); } });
+      wrap.addEventListener('pointercancel', ()=>{ from = stroke = null; });
+      wrap.addEventListener('pointerup', e=>{
+        if(!from) return;
+        const [x,y] = pos(e), dx = x - from[0], dy = y - from[1], tap = Math.abs(dx) < 15 && Math.abs(dy) < 15;
+        if(tool === 'lines' && editLines && Math.abs(dx) > 200 && Math.abs(dy) < 80) state.lines.push({ p, y:from[1]/H });
+        else if(tap && ASG_STAMPS[tool]) state.ink.push({ p, t:tool, pts:[x,y] });
+        else if(tap && tool === 'text'){ const t = $('input', tools).value.trim(); if(!t) return toast('Type the remark first'); state.ink.push({ p, t:'text', pts:[x,y], s:t }); }
+        from = stroke = null; paint();
+      });
+      return { wrap, svg, holder:wrap.lastChild };
+    });
+    function paint(){
+      pages.forEach((pg, p)=>{
+        pg.wrap.dataset.tool = tool;
+        pg.svg.innerHTML = state.ink.filter(k=> k.p === p).map(k=>{
+          const [x,y] = k.pts;
+          if(k.t === 'text') return `<text x="${x}" y="${y}">${esc(k.s)}</text>`;
+          if(k.t === 'pen') return `<path d="M${x} ${y}L${k.pts.join(' ')}"/>`;
+          return `<path transform="translate(${x} ${y})" d="${ASG_STAMPS[k.t]}"/>`;
+        }).join('');
+        pg.holder.innerHTML = '';
+        state.lines.filter(l=> l.p === p).forEach(l=>{
+          const line = el(`<div class="asg-line" style="top:${l.y*100}%">${editLines ? '<button class="grip" aria-label="Move line">⋮⋮</button><button class="x" aria-label="Remove line">✕</button>' : ''}</div>`);
+          if(editLines){
+            $('.x', line).addEventListener('click', ()=>{ state.lines.splice(state.lines.indexOf(l),1); paint(); });
+            const grip = $('.grip', line);
+            grip.addEventListener('pointerdown', e=>{ e.stopPropagation(); grip.setPointerCapture(e.pointerId); });
+            grip.addEventListener('pointermove', e=>{
+              if(!grip.hasPointerCapture(e.pointerId)) return;
+              const r = pg.wrap.getBoundingClientRect(); l.y = Math.min(1, Math.max(0, (e.clientY - r.top)/r.height)); line.style.top = l.y*100 + '%';
+            });
+          }
+          pg.holder.appendChild(line);
+        });
+      });
+      const c = $('.asg-count', box);
+      if(c) c.textContent = a.questionCount ? `${state.lines.length + 1} of ${a.questionCount} answers` : `${state.lines.length} lines`;
+    }
+    if(admin){
+      tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['undo','Undo']]
+        .map(t=>`<button data-k="${t[0]}" class="${t[0]===tool?'active':''}">${t[1]}</button>`).join('') + '</div><input class="asg-search" placeholder="Remark or marks, then tap the page">';
+      tools.addEventListener('click', e=>{
+        const b = e.target.closest('button'); if(!b) return;
+        if(b.dataset.k === 'undo'){ state.ink.pop(); return paint(); }
+        tool = b.dataset.k; $all('button', tools).forEach(x=> x.classList.toggle('active', x === b)); paint();
+      });
+    } else if(editLines){
+      tools.innerHTML = '<div class="asg-q">Swipe sideways on the page between two answers to draw a line.\n<b class="asg-count"></b></div>';
+      foot.innerHTML = `<button class="btn btn-primary">Done</button>${sub.sirLines ? '' : '<button class="btn-sm btn-ghost">I can’t, Sir will do it</button>'}`;
+      const [ok, sir] = $all('button', foot);
+      const save = data=> db.collection('submissions').doc(key).update(data).then(()=>{ box.remove(); toast('Saved'); }).catch(()=> toast('Couldn’t save'));
+      ok.addEventListener('click', ()=>{
+        if(a.questionCount && state.lines.length !== a.questionCount - 1) return toast(`Draw ${a.questionCount - 1} lines`);
+        save({ lines:state.lines, linesDone:true });
+      });
+      if(sir) sir.addEventListener('click', ()=> save({ sirLines:true }));
+    }
+    paint();
+    return state;
   });
 }

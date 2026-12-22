@@ -4164,6 +4164,7 @@ function renderAsgCreate(container){
     <div class="field"><label>Writing minutes (Timed)</label><input id="aWrite" type="number" value="45"></div>
     <div class="field"><label>Upload minutes (Timed)</label><input id="aUpload" type="number" value="10"></div>
     <div class="field"><label>Total marks</label><input id="aMarks" type="number" value="20"></div>
+    <div class="field"><label>Number of questions</label><input id="aCount" type="number" min="1"></div>
     <div class="field"><label>Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
     <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
     <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
@@ -4183,7 +4184,7 @@ function renderAsgCreate(container){
     try{
       const ref = col.doc(), batch = db.batch();
       batch.set(ref, { title:v('aTitle'), subject:v('aSubject'), batchId:v('aBatch'), mode:v('aMode'), writeMinutes:write,
-        uploadMinutes:upload, totalMarks:marks, allowPdfDownload:$('#aPdf', root).checked, active:false,
+        uploadMinutes:upload, totalMarks:marks, questionCount:parseInt(v('aCount'),10) || 0, allowPdfDownload:$('#aPdf', root).checked, active:false,
         createdAt: firebase.firestore.FieldValue.serverTimestamp() });
       batch.set(ref.collection('paper').doc('main'), { text:v('aPaper') });
       await batch.commit();
@@ -4253,7 +4254,7 @@ async function renderAsgList(body, results){
         .filter(r=> r.a && (!v[0] || r.a.id === v[0]) && (!v[1] || r.x.status === v[1]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
       shown.forEach(r=>{
         const card = el(`<div class="card asg-card"><input type="checkbox" class="asg-tick"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
-          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : 'To check'}</span></div></div>
+          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span></div></div>
           <button class="btn-sm btn-ghost">Open</button><button class="btn-sm btn-danger" aria-label="Delete">${icon('trash',16)}</button></div>`);
         const [open, del] = $all('button', card);
         open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));

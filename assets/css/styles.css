@@ -732,3 +732,15 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-bulk .asg-check{margin:0}
 .asg-tick{width:18px;height:18px;flex:none;accent-color:var(--accent-bright)}
 .asg-actions,.asg-down{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.asg-tools{position:sticky;top:-8px;z-index:3;background:var(--bg);padding-top:4px}
+.asg-tools .tab-filter{flex-wrap:wrap}
+.asg-page{position:relative;margin:8px 0;touch-action:pan-y;user-select:none}
+.asg-page[data-tool="pen"]{touch-action:none}
+.asg-page>img,.asg-page>canvas{margin:0;pointer-events:none}
+.asg-page>svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:#e02424;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.asg-page svg text{fill:#e02424;stroke:none;font:600 46px Caveat,cursive}
+.asg-line{position:absolute;left:0;right:0;height:3px;margin-top:-1px;background:#c026d3}
+.asg-line button{position:absolute;top:-13px;height:28px;border:0;border-radius:14px;color:#fff;background:#c026d3;padding:0 14px;touch-action:none}
+.asg-line .grip{left:42%}
+.asg-line .x{right:0;background:#e11d48}
+.asg-foot{display:flex;flex-direction:column;gap:8px;margin-top:10px}
