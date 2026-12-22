@@ -4275,7 +4275,7 @@ async function renderAsgList(body, results){
         pdf.addEventListener('click', ()=> flip('allowPdfDownload'));
         del.addEventListener('click', ()=>{
           const keys = subs.map(x=> x.key).filter(k=> k.endsWith('_' + a.id));
-          remove([...keys, 'Q_' + a.id], async ()=>{ await dropSubs(keys); await col.doc(a.id).collection('paper').doc('main').delete(); await col.doc(a.id).delete(); });
+          remove([...keys, 'Q_' + a.id, 'K_' + a.id], async ()=>{ await dropSubs(keys); await col.doc(a.id).collection('paper').doc('main').delete(); await col.doc(a.id).collection('private').doc('key').delete(); await col.doc(a.id).delete(); });
         });
         list.appendChild(card);
       });
