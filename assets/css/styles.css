@@ -720,3 +720,15 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-check{display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 0 14px}
 .asg-check input{width:18px;height:18px;flex:none;accent-color:var(--accent-bright)}
 .asg-err{color:var(--danger);font-size:13px;margin-top:10px;text-align:center}
+.asg-card{display:flex;align-items:center;gap:10px;padding:12px}
+.asg-main{flex:1;min-width:0}
+.asg-card .asg-title{font-size:15px}
+.asg-card .asg-meta{margin:6px 0 0;align-items:center}
+.asg-go{background:var(--accent);color:#12081c;border:0;font-weight:700}
+.asg-search,.asg-filters select{width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:inherit;font-size:13px}
+.asg-filters{display:flex;gap:6px;margin:8px 0}
+.asg-filters select{flex:1;min-width:0}
+.asg-bulk{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.asg-bulk .asg-check{margin:0}
+.asg-tick{width:18px;height:18px;flex:none;accent-color:var(--accent-bright)}
+.asg-actions,.asg-down{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}

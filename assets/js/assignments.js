@@ -68,13 +68,16 @@ function renderAssignmentsTab(container){
       .sort((a,b)=> (b.createdAt?b.createdAt.seconds:0) - (a.createdAt?a.createdAt.seconds:0));
     list.innerHTML = rows.length ? '' : '<div class="card">No assignments yet.</div>';
     rows.forEach(a=>{
-      const s = subs[a.id], done = s && s.status === 'submitted';
+      const s = subs[a.id], done = s && s.status !== 'writing';
       const ends = asgEnds(a, s), over = !done && ends && Date.now() > ends.upload;
-      const card = el(`<div class="card asg-card"><div class="asg-title">${esc(a.title)}</div>
-        <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.mode==='timed' ? `<span>${a.writeMinutes} + ${a.uploadMinutes} min</span>` : ''}</div>
-        ${done ? '<span class="badge badge-free">Submitted</span>' : over ? '<span class="badge badge-live">Time over</span>' : `<button class="btn btn-primary">${s?'Continue':'Start'}</button>`}</div>`);
+      const state = !done ? (over ? '<span class="badge badge-live">Time over</span>' : '')
+        : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : '<span class="badge badge-free">Submitted</span>';
+      const label = done ? 'View' : over ? '' : s ? 'Continue' : 'Start';
+      const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(a.title)}</div>
+        <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.mode==='timed' ? `<span>${a.writeMinutes} min</span>` : ''}${state}</div></div>
+        ${label ? `<button class="btn-sm ${done?'btn-ghost':'asg-go'}">${label}</button>` : ''}</div>`);
       const b = $('button', card);
-      if(b) b.addEventListener('click', ()=> openAssignment(a, s, uid));
+      if(b) b.addEventListener('click', ()=> done ? openCopy(a, s, uid + '_' + a.id) : openAssignment(a, s, uid));
       list.appendChild(card);
     });
   }
@@ -119,10 +122,11 @@ async function openAssignment(a, sub, uid){
       const now = Date.now(), writing = now < ends.write, bar = $('.asg-timer', box);
       $('span', bar).textContent = writing ? 'Writing time left' : now < ends.upload ? 'Stop writing. Upload now' : 'Time is over';
       $('b', bar).textContent = asgLeft((writing ? ends.write : ends.upload) - now);
-      bar.classList.toggle('late', !writing);
+      bar.classList.toggle('late', !writing || ends.write - now <= 5*60000);
       if(now >= ends.upload){ clearInterval(timer); if(!busy) $('.asg-body', box).innerHTML = '<div class="card">Time is over. Answers can’t be submitted now.</div>'; }
     }
     if(ends){ timer = setInterval(tick, 1000); tick(); }
+    asgAwake(box);
     $('.sheet-close', box).addEventListener('click', ()=>{ clearInterval(timer); box.remove(); });
     pick.addEventListener('change', ()=>{ $('.asg-pick span', box).textContent = Array.from(pick.files).map(f=>f.name).join(', '); });
     send.addEventListener('click', async ()=>{
@@ -139,4 +143,42 @@ async function openAssignment(a, sub, uid){
       }
     });
   }catch(e){ console.error(e); toast('Couldn’t open it'); }
+}
+
+// keeps the screen on while the question sheet is open
+function asgAwake(box){
+  if(!navigator.wakeLock) return;
+  let lock = null;
+  const get = ()=>{ if(box.isConnected && !document.hidden) navigator.wakeLock.request('screen').then(l=>{ lock = l; if(!box.isConnected) l.release(); }).catch(()=>{}); };
+  document.addEventListener('visibilitychange', get);
+  new MutationObserver((_, o)=>{ if(box.isConnected) return; o.disconnect(); document.removeEventListener('visibilitychange', get); if(lock) lock.release().catch(()=>{}); })
+    .observe(document.body, { childList:true });
+  get();
+}
+
+// a submitted copy: the student views it; with admin=true the teacher also marks and publishes
+function openCopy(a, sub, key, admin, done){
+  const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+    <div class="asg-title">${esc(a.title)}${admin ? ', ' + esc(admin) : ''}</div>
+    ${admin ? `<div class="field"><label>Marks out of ${a.totalMarks}</label><input type="number" step="0.5" min="0" class="asg-mark" value="${sub.marks ?? ''}"></div>
+      <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn btn-primary">Publish result</button>`
+    : sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}
+    <div class="asg-down"></div><div class="asg-files">Loading copy…</div></div></div>`);
+  document.body.appendChild(box);
+  $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  const holder = $('.asg-files', box);
+  asgCall({ action:'getcopy', key }).then(o=>{
+    holder.textContent = '';
+    if(admin || a.allowPdfDownload) o.files.forEach((f,i)=>{
+      const ext = f.type === 'application/pdf' ? 'pdf' : f.type.split('/')[1];
+      $('.asg-down', box).appendChild(el(`<a class="btn-sm btn-ghost" download="${esc(a.title)}_${i+1}.${ext}" href="data:${f.type};base64,${f.data}">Download ${ext === 'pdf' ? 'PDF' : 'page ' + (i+1)}</a>`));
+    });
+    return asgShowFiles(holder, o.files);
+  }).catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the copy: ' + e.message; });
+  if(admin) $('.btn-primary', box).addEventListener('click', ()=>{
+    const m = $('.asg-mark', box).value, n = +m;
+    if(m === '' || n < 0 || n > a.totalMarks) return toast('Check the marks');
+    db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('textarea', box).value.trim() })
+      .then(()=>{ box.remove(); toast('Published'); done(); }).catch(()=> toast('Couldn’t publish'));
+  });
 }

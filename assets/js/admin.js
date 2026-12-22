@@ -4155,7 +4155,7 @@ function renderAdminCalendar(container){
 
 
 /* ---------- Assignments (create, activate) ---------- */
-function renderAdminAssignments(container){
+function renderAsgCreate(container){
   const root = el(`<div><div class="card"><div class="card-title">New assignment</div>
     <div class="field"><label>Title</label><input id="aTitle"></div>
     <div class="field"><label>Subject</label><input id="aSubject"></div>
@@ -4168,22 +4168,11 @@ function renderAdminAssignments(container){
     <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
     <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
     <label class="asg-check"><input type="checkbox" id="aPdf"> Students can download their PDF</label>
-    <button class="btn btn-primary" id="aSave">Save</button></div><div id="aList"></div></div>`);
+    <button class="btn btn-primary" id="aSave">Save</button></div></div>`);
   container.appendChild(root);
   const v = id=> $('#'+id, root).value.trim(), col = db.collection('assignments');
   db.collection('batches').get().then(s=> s.forEach(d=>
     $('#aBatch', root).appendChild(el(`<option value="${esc(d.id)}">${esc(d.data().name)}</option>`))));
-  async function load(){
-    const snap = await col.orderBy('createdAt','desc').get(), list = $('#aList', root);
-    list.innerHTML = '';
-    snap.forEach(d=>{
-      const a = d.data();
-      const card = el(`<div class="card"><b>${esc(a.title)}</b><div>${esc(a.subject)}, ${a.mode==='timed'?'Timed':'Practice'}</div>
-        <button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button></div>`);
-      $('button', card).addEventListener('click', ()=> d.ref.update({active:!a.active}).then(load).catch(()=> toast('Couldn’t update')));
-      list.appendChild(card);
-    });
-  }
   $('#aPrev', root).addEventListener('click', ()=>{ const n = $('#aView', root); n.innerHTML = asgPaperHtml(v('aPaper')); asgMath(n); });
   $('#aFiles', root).addEventListener('change', e=>{ $('#aFiles + b + span', root).textContent = Array.from(e.target.files).map(f=>f.name).join(', '); });
   const save = $('#aSave', root);
@@ -4207,9 +4196,94 @@ function renderAdminAssignments(container){
         }catch(e){ await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
       }
       $('#aTitle', root).value = $('#aPaper', root).value = '';
-      toast('Saved. Activate it'); await load();
+      toast('Saved. Activate it');
     }catch(e){ console.error(e); toast('Couldn’t save: ' + e.message); }
     save.disabled = false;
   });
-  load().catch(()=> toast('Couldn’t load list'));
+}
+
+function renderAdminAssignments(container){
+  const root = el(`<div><div class="tab-filter"><button data-t="create">Create</button><button data-t="published" class="active">Published</button><button data-t="results">Results</button></div><div></div></div>`);
+  container.appendChild(root);
+  const body = root.lastElementChild;
+  const show = t=>{
+    $all('[data-t]', root).forEach(b=> b.classList.toggle('active', b.dataset.t === t));
+    body.innerHTML = '';
+    if(t === 'create') renderAsgCreate(body); else renderAsgList(body, t === 'results');
+  };
+  $('.tab-filter', root).addEventListener('click', e=>{ const b = e.target.closest('button'); if(b) show(b.dataset.t); });
+  show('published');
+}
+
+async function renderAsgList(body, results){
+  body.innerHTML = '<div class="spinner"></div>';
+  const col = db.collection('assignments'), subsCol = db.collection('submissions');
+  let asg, batches = {}, subs = [], names = {};
+  try{
+    const [a, b, s, st] = await Promise.all([col.orderBy('createdAt','desc').get(), db.collection('batches').get(), subsCol.get(),
+      results ? db.collection('students').get() : null]);
+    asg = a.docs.map(d=> Object.assign({ id:d.id }, d.data()));
+    b.forEach(d=> batches[d.id] = d.data().name); batches[GENERAL_BATCH_ID] = 'Free Demo';
+    subs = s.docs.map(d=> Object.assign({ key:d.id }, d.data()));
+    if(results) subs = subs.filter(x=> x.status !== 'writing');
+    if(st) st.forEach(d=> names[d.id] = d.data().fullName);
+  }catch(e){ console.error(e); body.innerHTML = '<div class="card">Couldn’t load.</div>'; return; }
+  const opts = (all, pairs)=> `<select><option value="">${all}</option>${pairs.map(p=> `<option value="${esc(p[0])}">${esc(p[1])}</option>`).join('')}</select>`;
+  const uniq = k=> [...new Set(asg.map(a=> a[k]).filter(Boolean))];
+  const ui = el(`<div><input type="search" class="asg-search" placeholder="${results ? 'Search student or title' : 'Search title'}"><div class="asg-filters">
+    ${results ? opts('All assignments', asg.map(a=>[a.id, a.title])) + opts('All status', [['submitted','To check'],['published','Published']])
+      : opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All types', [['timed','Timed'],['practice','Practice']])}</div>
+    ${results ? '<div class="asg-bulk"><label class="asg-check"><input type="checkbox"> Select all</label><button class="btn-sm btn-danger" disabled>Delete selected</button></div>' : ''}<div></div></div>`);
+  body.innerHTML = ''; body.appendChild(ui);
+  const list = ui.lastElementChild, find = $('.asg-search', ui), sels = $all('select', ui), picked = new Set();
+  let shown = [];
+  const reload = ()=> renderAsgList(body, results);
+  async function remove(keys, after){
+    if(!await confirmDelete()) return;
+    try{ await asgCall({ action:'delete', keys }); await after(); toast('Deleted'); reload(); }
+    catch(e){ console.error(e); toast('Delete failed'); }
+  }
+  const dropSubs = async keys=>{ for(const k of keys) await subsCol.doc(k).delete(); };
+  const count = ()=>{ const b = $('.asg-bulk button', ui); b.disabled = !picked.size; b.textContent = picked.size ? `Delete ${picked.size} selected` : 'Delete selected'; };
+  function paint(){
+    const q = find.value.trim().toLowerCase(), v = sels.map(x=> x.value);
+    list.innerHTML = ''; picked.clear();
+    if(results){
+      shown = subs.map(x=> ({ x, a: asg.find(a=> a.id === x.assignmentId), n: names[x.studentId] || 'Student' }))
+        .filter(r=> r.a && (!v[0] || r.a.id === v[0]) && (!v[1] || r.x.status === v[1]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
+      shown.forEach(r=>{
+        const card = el(`<div class="card asg-card"><input type="checkbox" class="asg-tick"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
+          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : 'To check'}</span></div></div>
+          <button class="btn-sm btn-ghost">Open</button><button class="btn-sm btn-danger" aria-label="Delete">${icon('trash',16)}</button></div>`);
+        const [open, del] = $all('button', card);
+        open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
+        del.addEventListener('click', ()=> remove([r.x.key], ()=> dropSubs([r.x.key])));
+        $('.asg-tick', card).addEventListener('change', e=>{ e.target.checked ? picked.add(r.x.key) : picked.delete(r.x.key); count(); });
+        list.appendChild(card);
+      });
+      $('.asg-bulk input', ui).checked = false; count();
+    } else {
+      shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || a.subject === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
+      shown.forEach(a=>{
+        const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span></div>
+          <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>
+          <button class="btn-sm btn-ghost">PDF download: ${a.allowPdfDownload?'On':'Off'}</button><button class="btn-sm btn-danger">Delete</button></div></div>`);
+        const [act, pdf, del] = $all('button', card);
+        const flip = f=> col.doc(a.id).update({ [f]: !a[f] }).then(reload).catch(()=> toast('Couldn’t update'));
+        act.addEventListener('click', ()=> flip('active'));
+        pdf.addEventListener('click', ()=> flip('allowPdfDownload'));
+        del.addEventListener('click', ()=>{
+          const keys = subs.map(x=> x.key).filter(k=> k.endsWith('_' + a.id));
+          remove([...keys, 'Q_' + a.id], async ()=>{ await dropSubs(keys); await col.doc(a.id).collection('paper').doc('main').delete(); await col.doc(a.id).delete(); });
+        });
+        list.appendChild(card);
+      });
+    }
+    if(!shown.length) list.innerHTML = '<div class="card">Nothing here yet.</div>';
+  }
+  if(results) $('.asg-bulk', ui).addEventListener('click', e=>{
+    if(e.target.matches('input')){ $all('.asg-tick', list).forEach(t=>{ t.checked = e.target.checked; t.dispatchEvent(new Event('change')); }); }
+    if(e.target.matches('button')){ const keys = [...picked]; remove(keys, ()=> dropSubs(keys)); }
+  });
+  find.addEventListener('input', paint); sels.forEach(x=> x.addEventListener('change', paint)); paint();
 }
