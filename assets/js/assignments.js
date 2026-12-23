@@ -176,7 +176,7 @@ function openCopy(a, sub, key, admin, done){
       <details class="asg-key"><summary>Marking scheme (only you see it)</summary><textarea rows="6" placeholder="Model answers with marks per question"></textarea>
         <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Upload model answers (PDF or images)</b><span>Once per assignment. A new upload replaces the old one.</span></label></details>
       <button class="btn-sm btn-ghost asg-ai">AI check</button><div class="asg-aiout"></div>
-      <div class="field"><label>Comment</label><textarea class="asg-comment" rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn-sm btn-ghost asg-pdf">Preview PDF</button><button class="btn btn-primary">Publish result</button></details>`
+      <div class="field"><label>Comment</label><textarea class="asg-comment" rows="3">${esc(sub.comment || '')}</textarea></div><div class="asg-actions"><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn btn-primary asg-pdf">Preview &amp; publish</button></div></details>`
     : `${sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}${copy}<div class="asg-foot"></div>`}</div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
@@ -189,14 +189,10 @@ function openCopy(a, sub, key, admin, done){
       sub = Object.assign({}, sub, { lines:d.lines, ink:d.ink });
       $('.asg-mark', box).value = d.marks; $('.asg-comment', box).value = d.comment; box.aiQuestions = d.questions || [];
       asgShowReport(box, a);
-      toast('Draft restored');
+      if(sub.status !== 'published') toast('Draft restored');
     }
     return true;
   }).catch(e=>{ console.error(e); toast('Draft not loaded'); return false; });
-  if(admin) $('.asg-pdf', box).addEventListener('click', e=>{
-    const b = e.currentTarget; b.disabled = true;
-    asgPreviewPdf(box, a, sub, admin).catch(x=>{ console.error(x); toast('Couldn’t make the PDF'); }).then(()=>{ b.disabled = false; });
-  });
   if(save) save.addEventListener('click', ()=>{
     save.disabled = true;
     asgSaveDraft(box, sub, key).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
@@ -210,14 +206,19 @@ function openCopy(a, sub, key, admin, done){
     return asgShowFiles(holder, o.files).then(()=> asgAnnotate(box, a, sub, key, !!admin)).then(x=>{ marks = x; if(save) save.disabled = !ok; });
   }).catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the copy: ' + e.message; });
   if(admin) asgAiPanel(box, a, key);
-  if(admin) $('.btn-primary', box).addEventListener('click', ()=>{
-    const m = $('.asg-mark', box).value, n = +m;
-    if(m === '' || n < 0 || n > a.totalMarks) return toast('Check the marks');
-    if(!marks) return toast('Wait for the copy to load');
-    db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('.asg-comment', box).value.trim(), lines:marks.lines, ink:marks.ink })
-      .then(()=> asgSaveDraft(box, sub, key).catch(e=> console.error(e)))
-      .then(()=>{ box.remove(); toast('Published'); done(); }).catch(()=> toast('Couldn’t publish'));
+  // publishing goes only through the preview, so the student gets exactly the PDF that was approved
+  const publish = async blob=>{
+    if(!marks) throw new Error('copy not loaded');
+    const reportId = (await asgCall({ action:'putreport', key, data: await asgBase64(blob) })).id;
+    await db.collection('submissions').doc(key).update({ status:'published', marks:+$('.asg-mark', box).value, comment:$('.asg-comment', box).value.trim(), lines:marks.lines, ink:marks.ink, reportId });
+    await asgSaveDraft(box, sub, key).catch(e=> console.error(e));
+    box.remove(); toast('Published'); done();
+  };
+  if(admin) $('.asg-pdf', box).addEventListener('click', e=>{
+    const b = e.currentTarget; b.disabled = true;
+    asgPreviewPdf(box, a, sub, admin, publish).catch(x=>{ console.error(x); toast('Couldn’t make the PDF'); }).then(()=>{ b.disabled = false; });
   });
+  if(!admin && sub.status === 'published' && sub.reportId) asgReportLinks(box, a, key);
 }
 
 // ---------- answer lines and red pen (positions only; the file is never changed) ----------
@@ -594,7 +595,8 @@ function asgReportPages(d){
     const top = y; text(q, 23, 700, '', ASG_M, 150); y = top; text(m, 23, 700, bold ? '' : '#c11616', ASG_M + 170, 140); y = top;
     text(remark, 23, bold ? 700 : 400, '', ASG_M + 330, W - 330); y = Math.max(y, top + 32) + 8; rule();
   };
-  row('Question', 'Marks', 'Examiner remark', true);
+  if(d.questions.length) row('Question', 'Marks', 'Examiner remark', true);
+  else if(d.comment) text('Examiner remark\n' + d.comment, 26);
   d.questions.forEach(q=> row('Q' + q.q, `${q.marks} / ${q.max}`, q.comment || ''));
   // 2. the student's pages with the marking
   d.sheets.forEach((s, i)=>{
@@ -608,7 +610,7 @@ function asgReportPages(d){
   page();
   text('Where marks were lost & how to improve', 38, 700, '#4c1d95'); rule('#7f77dd');
   const lost = d.questions.filter(q=> +q.marks < +q.max);
-  if(!lost.length) text('No marks were lost.', 28);
+  if(!lost.length) text(d.questions.length ? 'No marks were lost.' : d.comment || 'No detailed feedback was added.', 28);
   lost.forEach(q=>{
     room(200); y += 10;
     text(`Q${q.q}: ${q.marks} / ${q.max} (${Math.round((q.max - q.marks)*100)/100} lost)`, 28, 700, '#c11616');
@@ -637,22 +639,36 @@ function asgPdf(jpegs){
   put(`xref\n0 ${at.length}\n0000000000 65535 f \n${at.slice(1).map(o=> String(o).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<</Size ${at.length}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
   return new Blob(parts, { type:'application/pdf' });
 }
-async function asgPreviewPdf(box, a, sub, student){
+const asgBase64 = blob=> new Promise((ok, no)=>{ const f = new FileReader(); f.onload = ()=> ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(blob); });
+async function asgReportLinks(box, a, key){
+  const host = el('<div class="asg-actions"><span>Loading evaluated PDF…</span></div>');
+  $('.asg-down', box).before(host);
+  try{
+    const bin = atob((await asgCall({ action:'getreport', key })).data);
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(bin, c=> c.charCodeAt(0))], { type:'application/pdf' }));
+    host.innerHTML = `<a class="btn-sm btn-ghost" target="_blank" href="${url}">View evaluated PDF</a><a class="btn btn-primary" download="${esc(a.title)}_evaluated.pdf" href="${url}">Download</a>`;
+  }catch(e){ console.error(e); host.textContent = 'Couldn’t load the evaluated PDF. Close and try again.'; }
+}
+async function asgPreviewPdf(box, a, sub, student, publish){
   const m = $('.asg-mark', box).value, q = box.aiQuestions || [];
   if(!box.asg) return toast('Wait for the copy to load');
   if(m === '' || +m < 0 || +m > a.totalMarks) return toast('Enter the marks first');
-  if(!q.length) return toast('Run AI check first');
   const sum = Math.round(q.reduce((n,x)=> n + (+x.marks || 0), 0)*100)/100;
-  if(sum !== +m) return toast(`Question marks add to ${sum}, not ${m}`);
+  if(q.length && sum !== +m) return toast(`Question marks add to ${sum}, not ${m}`);
   await Promise.all([document.fonts.load('600 46px Caveat'), document.fonts.load('700 46px Caveat')]).catch(()=>{});
   const logo = new Image(); logo.src = 'assets/img/logo.png';
   await logo.decode().catch(()=>{});
   const sec = asgStamp(sub);
   const jpegs = asgReportPages({ title:a.title, subject:a.subject, student, date: sec ? new Date(sec*1000).toLocaleDateString('en-IN') : '', marks:+m, total:a.totalMarks,
-    questions:q, ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
+    questions:q, comment:$('.asg-comment', box).value.trim(), ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
   const url = URL.createObjectURL(asgPdf(jpegs));
   const view = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
-    <a class="btn-sm btn-ghost" download="${esc(a.title + '_' + student)}.pdf" href="${url}">Download PDF</a>${jpegs.map(j=> `<img src="${j}" style="width:100%;margin-top:8px">`).join('')}</div></div>`);
+    <div class="asg-actions"><a class="btn-sm btn-ghost" download="${esc(a.title + '_' + student)}.pdf" href="${url}">Download</a><button class="btn btn-primary">Approve &amp; publish</button></div>${jpegs.map(j=> `<img src="${j}" style="width:100%;margin-top:8px">`).join('')}</div></div>`);
   document.body.appendChild(view);
+  $('.btn-primary', view).addEventListener('click', async e=>{
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Publishing…';
+    try{ await publish(asgPdf(jpegs)); view.remove(); URL.revokeObjectURL(url); }
+    catch(x){ console.error(x); toast('Couldn’t publish'); b.disabled = false; b.textContent = 'Approve & publish'; }
+  });
   $('.sheet-close', view).addEventListener('click', ()=>{ view.remove(); URL.revokeObjectURL(url); });
 }

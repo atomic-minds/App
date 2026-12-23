@@ -766,3 +766,5 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-box [data-d="n"],.asg-box [data-d="s"]{left:50%}.asg-box [data-d="e"],.asg-box [data-d="w"]{top:50%}
 .asg-sel{display:flex;flex-wrap:wrap;gap:4px}.asg-sel textarea{width:100%}.asg-sel button{padding:6px 10px}.asg-sel input{width:44px;height:34px}
 .asg-sel button,.asg-sel textarea{background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.asg-actions{display:flex;gap:10px;align-items:stretch;margin:14px 0}.asg-actions>*{flex:1;margin:0;text-align:center;display:flex;align-items:center;justify-content:center;min-height:46px}
+.asg-aiout{margin-bottom:14px}.asg-panel .field{margin-top:14px}

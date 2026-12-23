@@ -4168,6 +4168,7 @@ function renderAsgCreate(container){
     <div class="field"><label>Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
     <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
     <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
+    <label class="asg-pick"><input type="file" id="aKey" accept="application/pdf,image/*" multiple><b>Add model answers for AI check</b><span>Optional. Only you see it; used for every student.</span></label>
     <label class="asg-check"><input type="checkbox" id="aPdf"> Students can download their PDF</label>
     <button class="btn btn-primary" id="aSave">Save</button></div></div>`);
   container.appendChild(root);
@@ -4175,6 +4176,7 @@ function renderAsgCreate(container){
   db.collection('batches').get().then(s=> s.forEach(d=>
     $('#aBatch', root).appendChild(el(`<option value="${esc(d.id)}">${esc(d.data().name)}</option>`))));
   $('#aPrev', root).addEventListener('click', ()=>{ const n = $('#aView', root); n.innerHTML = asgPaperHtml(v('aPaper')); asgMath(n); });
+  $('#aKey', root).addEventListener('change', e=>{ $('#aKey + b + span', root).textContent = Array.from(e.target.files).map(f=> f.name).join(', '); });
   $('#aFiles', root).addEventListener('change', e=>{ $('#aFiles + b + span', root).textContent = Array.from(e.target.files).map(f=>f.name).join(', '); });
   const save = $('#aSave', root);
   save.addEventListener('click', async ()=>{
@@ -4195,6 +4197,11 @@ function renderAsgCreate(container){
           await ref.collection('paper').doc('main').update({ files:out.files });
           input.value = '';
         }catch(e){ await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
+      }
+      const keyInput = document.getElementById('aKey');
+      if(keyInput.files.length){
+        try{ await asgCall({ action:'putkey', assignmentId:ref.id, files: await asgEncode(keyInput) }); keyInput.value = ''; }
+        catch(e){ console.error(e); toast('Model answers not uploaded'); }
       }
       $('#aTitle', root).value = $('#aPaper', root).value = '';
       toast('Saved. Activate it');
