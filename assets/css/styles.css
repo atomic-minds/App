@@ -747,3 +747,13 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-page[data-tool="erase"]{touch-action:none}
 .asg-key{margin:10px 0;font-size:13px}
 .asg-key textarea{width:100%;margin-top:8px;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:inherit;font:inherit}
+.asg-page[data-tool="text"]{touch-action:none}
+.asg-tag{position:absolute;left:2px;margin-top:3px;z-index:1;font-size:12px;font-weight:700;padding:2px 4px;border-radius:8px;border:1px solid #c026d3;background:#fff;color:#701a75}
+.asg-tag.empty{background:#c026d3;color:#fff}
+.asg-panel{position:sticky;bottom:0;z-index:4;max-height:65vh;overflow-y:auto;background:var(--bg);border:1px solid var(--accent);border-radius:14px;padding:0 12px;margin-top:10px}
+.asg-panel[open]{padding-bottom:12px}
+.asg-panel>summary{padding:12px 0;font-weight:700;cursor:pointer}
+.asg-page{background:#fff;border-radius:8px;overflow:hidden}
+.asg-page svg rect{fill:#fff5f5;stroke-width:3}
+.asg-page svg path.lead{stroke-width:2;stroke-dasharray:6 8}
+.asg-page svg text.note{font:600 29px system-ui,sans-serif;fill:#991b1b}

@@ -4234,9 +4234,9 @@ async function renderAsgList(body, results){
   const ui = el(`<div><input type="search" class="asg-search" placeholder="${results ? 'Search student or title' : 'Search title'}"><div class="asg-filters">
     ${results ? opts('All assignments', asg.map(a=>[a.id, a.title])) + opts('All status', [['submitted','To check'],['published','Published']])
       : opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All types', [['timed','Timed'],['practice','Practice']])}</div>
-    ${results ? '<div class="asg-bulk"><label class="asg-check"><input type="checkbox"> Select all</label><button class="btn-sm btn-danger" disabled>Delete selected</button></div>' : ''}<div></div></div>`);
+    <div></div></div>`);
   body.innerHTML = ''; body.appendChild(ui);
-  const list = ui.lastElementChild, find = $('.asg-search', ui), sels = $all('select', ui), picked = new Set();
+  const list = ui.lastElementChild, find = $('.asg-search', ui), sels = $all('select', ui);
   let shown = [];
   const reload = ()=> renderAsgList(body, results);
   async function remove(keys, after){
@@ -4245,24 +4245,21 @@ async function renderAsgList(body, results){
     catch(e){ console.error(e); toast('Delete failed'); }
   }
   const dropSubs = async keys=>{ for(const k of keys) await subsCol.doc(k).delete(); };
-  const count = ()=>{ const b = $('.asg-bulk button', ui); b.disabled = !picked.size; b.textContent = picked.size ? `Delete ${picked.size} selected` : 'Delete selected'; };
   function paint(){
     const q = find.value.trim().toLowerCase(), v = sels.map(x=> x.value);
-    list.innerHTML = ''; picked.clear();
+    list.innerHTML = '';
     if(results){
       shown = subs.map(x=> ({ x, a: asg.find(a=> a.id === x.assignmentId), n: names[x.studentId] || 'Student' }))
         .filter(r=> r.a && (!v[0] || r.a.id === v[0]) && (!v[1] || r.x.status === v[1]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
       shown.forEach(r=>{
-        const card = el(`<div class="card asg-card"><input type="checkbox" class="asg-tick"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
+        const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
           <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span></div></div>
           <button class="btn-sm btn-ghost">Open</button><button class="btn-sm btn-danger" aria-label="Delete">${icon('trash',16)}</button></div>`);
         const [open, del] = $all('button', card);
         open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
         del.addEventListener('click', ()=> remove([r.x.key], ()=> dropSubs([r.x.key])));
-        $('.asg-tick', card).addEventListener('change', e=>{ e.target.checked ? picked.add(r.x.key) : picked.delete(r.x.key); count(); });
         list.appendChild(card);
       });
-      $('.asg-bulk input', ui).checked = false; count();
     } else {
       shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || a.subject === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
       shown.forEach(a=>{
@@ -4282,9 +4279,5 @@ async function renderAsgList(body, results){
     }
     if(!shown.length) list.innerHTML = '<div class="card">Nothing here yet.</div>';
   }
-  if(results) $('.asg-bulk', ui).addEventListener('click', e=>{
-    if(e.target.matches('input')){ $all('.asg-tick', list).forEach(t=>{ t.checked = e.target.checked; t.dispatchEvent(new Event('change')); }); }
-    if(e.target.matches('button')){ const keys = [...picked]; remove(keys, ()=> dropSubs(keys)); }
-  });
   find.addEventListener('input', paint); sels.forEach(x=> x.addEventListener('change', paint)); paint();
 }

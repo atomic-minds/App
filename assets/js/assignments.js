@@ -159,15 +159,16 @@ function asgAwake(box){
 
 // a submitted copy: the student views it; with admin=true the teacher also marks and publishes
 function openCopy(a, sub, key, admin, done){
+  const copy = '<div class="asg-down"></div><div class="asg-tools"></div><div class="asg-files">Loading copy…</div>';
   const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
     <div class="asg-title">${esc(a.title)}${admin ? ', ' + esc(admin) : ''}</div>
-    ${admin ? `<div class="field"><label>Marks out of ${a.totalMarks}</label><input type="number" step="0.5" min="0" class="asg-mark" value="${sub.marks ?? ''}"></div>
+    ${admin ? `${copy}<details class="asg-panel"><summary>Marks and AI check</summary>
+      <div class="field"><label>Marks out of ${a.totalMarks}</label><input type="number" step="0.5" min="0" class="asg-mark" value="${sub.marks ?? ''}"></div>
       <details class="asg-key"><summary>Marking scheme (only you see it)</summary><textarea rows="6" placeholder="Model answers with marks per question"></textarea>
         <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Upload model answers (PDF or images)</b><span>Once per assignment. A new upload replaces the old one.</span></label></details>
       <button class="btn-sm btn-ghost asg-ai">AI check</button><div class="asg-aiout"></div>
-      <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn btn-primary">Publish result</button>`
-    : sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}
-    <div class="asg-down"></div><div class="asg-tools"></div><div class="asg-files">Loading copy…</div><div class="asg-foot"></div></div></div>`);
+      <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn btn-primary">Publish result</button></details>`
+    : `${sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}${copy}<div class="asg-foot"></div>`}</div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
   const holder = $('.asg-files', box);
@@ -196,44 +197,67 @@ const ASG_STAMPS = {   // hand-drawn shapes, centred on the tap
   cross:'M-25 -27C-8 -8 8 9 27 25M24 -28C9 -12 -9 7 -26 28',
   circle:'M22 -34C-12 -46 -54 -24 -50 6C-46 36 6 46 36 28C64 8 52 -30 8 -38'
 };
+// wraps a remark inside the page; returns its box in page units
+function asgTextBox(k){
+  const note = k.t === 'note', max = note ? 20 : 26, rows = [''];
+  String(k.s).split(/\s+/).forEach(word=>{
+    const n = rows.length - 1;
+    if(rows[n] && (rows[n] + ' ' + word).length > max) rows.push(word); else rows[n] = rows[n] ? rows[n] + ' ' + word : word;
+  });
+  const lh = note ? 36 : 46, w = note ? 320 : Math.min(460, Math.max(...rows.map(r=>r.length))*18 + 20);
+  const right = note || k.pts[0] > 1000 ? 1335 : 995;
+  return { rows, lh, x:Math.max(5, Math.min(k.pts[0], right - w)), y:k.pts[1], w, h:rows.length*lh };
+}
+const asgOnText = (k, x, y)=>{ const b = asgTextBox(k); return x >= b.x && x <= b.x + b.w && y >= b.y - 40 && y <= b.y - 40 + b.h; };
+
 function asgAnnotate(box, a, sub, key, admin){
   if(!document.getElementById('asgHand')) document.head.appendChild(el('<link id="asgHand" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap">'));
   const state = { lines:(sub.lines || []).slice(), ink:(sub.ink || []).slice() };
   const editLines = admin || (sub.status === 'submitted' && !sub.linesDone);
   const tools = $('.asg-tools', box), foot = $('.asg-foot', box), NS = 'http://www.w3.org/2000/svg';
   let tool = admin ? 'scroll' : 'lines';
+  // the part above the first line also needs a question number
+  if(!state.lines.some(l=> l.top)) state.lines.push({ p:0, y:0, top:true });
+  const total = a.questionCount || 20;
   const imgs = Array.from($('.asg-files', box).children);
+  const vbW = admin || state.ink.some(k=> k.t === 'note') ? 1340 : 1000;
   return Promise.all(imgs.map(n=> n.decode ? n.decode().catch(()=>{}) : null)).then(()=>{
     const pages = imgs.map((img, p)=>{
       const wrap = el('<div class="asg-page"><div></div></div>'), svg = document.createElementNS(NS,'svg');
       const H = 1000 * (img.naturalHeight || img.height) / (img.naturalWidth || img.width || 1);
-      img.replaceWith(wrap); svg.setAttribute('viewBox', '0 0 1000 ' + H);
+      img.replaceWith(wrap); svg.setAttribute('viewBox', `0 0 ${vbW} ${H}`); img.style.width = 100000/vbW + '%';
       wrap.insertBefore(img, wrap.firstChild); wrap.insertBefore(svg, wrap.lastChild);
-      const pos = e=>{ const r = svg.getBoundingClientRect(); return [Math.round((e.clientX-r.left)/r.width*1000), Math.round((e.clientY-r.top)/r.height*H)]; };
-      let from = null, stroke = null;
+      const pos = e=>{ const r = svg.getBoundingClientRect(); return [Math.round((e.clientX-r.left)/r.width*vbW), Math.round((e.clientY-r.top)/r.height*H)]; };
+      let from = null, stroke = null, drag = null;
       wrap.addEventListener('pointerdown', e=>{
-        if(e.target.closest('.asg-line')) return;
+        if(e.target.closest('.asg-line, .asg-tag')) return;
         from = pos(e);
+        if(tool === 'text'){
+          const k = state.ink.filter(k=> k.p === p && k.s !== undefined && asgOnText(k, ...from)).pop();
+          if(k){ drag = { k, dx:from[0] - asgTextBox(k).x, dy:from[1] - k.pts[1] }; wrap.setPointerCapture(e.pointerId); }
+        }
         if(tool === 'erase'){ wrap.setPointerCapture(e.pointerId); erase(p, from); }
         if(tool === 'pen'){ stroke = { p, t:'pen', pts:from.slice() }; state.ink.push(stroke); wrap.setPointerCapture(e.pointerId); }
       });
-      wrap.addEventListener('pointermove', e=>{ if(tool === 'erase' && from) return erase(p, pos(e)); if(stroke){ stroke.pts.push(...pos(e)); paint(); } });
-      wrap.addEventListener('pointercancel', ()=>{ from = stroke = null; });
+      wrap.addEventListener('pointermove', e=>{ if(drag){ const [x,y] = pos(e); drag.k.pts.splice(0, 2, x - drag.dx, y - drag.dy); return paint(); } if(tool === 'erase' && from) return erase(p, pos(e)); if(stroke){ stroke.pts.push(...pos(e)); paint(); } });
+      wrap.addEventListener('pointercancel', ()=>{ from = stroke = drag = null; });
       wrap.addEventListener('pointerup', e=>{
         if(!from) return;
+        if(drag){ from = drag = null; return; }
         const [x,y] = pos(e), dx = x - from[0], dy = y - from[1], tap = Math.abs(dx) < 15 && Math.abs(dy) < 15;
         if(tool === 'lines' && editLines && Math.abs(dx) > 200 && Math.abs(dy) < 80) state.lines.push({ p, y:from[1]/H });
         else if(tap && ASG_STAMPS[tool]) state.ink.push({ p, t:tool, pts:[x,y] });
         else if(tap && tool === 'text'){ const t = $('input', tools).value.trim(); if(!t) return toast('Type the remark first'); state.ink.push({ p, t:'text', pts:[x,y], s:t }); }
         from = stroke = null; paint();
       });
-      return { wrap, svg, holder:wrap.lastChild };
+      return { wrap, svg, holder:wrap.lastChild, img, H };
     });
     // removes any whole mark that the finger touches
     function erase(p, [x,y]){
       const hit = k=>{
         if(k.p !== p) return false;
-        if(k.t !== 'pen') return Math.hypot(k.pts[0]-x, k.pts[1]-y) < 50 || (k.t === 'text' && x > k.pts[0] && x < k.pts[0] + k.s.length*22 && Math.abs(y - k.pts[1] + 14) < 30);
+        if(k.s !== undefined) return asgOnText(k, x, y);
+        if(k.t !== 'pen') return Math.hypot(k.pts[0]-x, k.pts[1]-y) < 50;
         for(let i=0; i<k.pts.length; i+=2){
           const ax = k.pts[i], ay = k.pts[i+1], dx = (k.pts[i+2] ?? ax) - ax, dy = (k.pts[i+3] ?? ay) - ay;
           const t = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy) / (dx*dx + dy*dy || 1)));
@@ -249,12 +273,22 @@ function asgAnnotate(box, a, sub, key, admin){
         pg.wrap.dataset.tool = tool;
         pg.svg.innerHTML = state.ink.filter(k=> k.p === p).map(k=>{
           const [x,y] = k.pts;
-          if(k.t === 'text') return `<text x="${x}" y="${y}">${esc(k.s)}</text>`;
+          if(k.s !== undefined){
+            const b = asgTextBox(k), note = k.t === 'note';
+            const spans = b.rows.map((r,i)=>`<tspan x="${b.x + (note?10:0)}" dy="${i?b.lh:0}">${esc(r)}</tspan>`).join('');
+            const frame = note ? `${k.pts.length > 3 ? `<path class="lead" d="M${k.pts[2]} ${k.pts[3]}L${b.x} ${b.y - 10}"/>` : ''}<rect x="${b.x}" y="${b.y - 34}" width="${b.w}" height="${b.h + 14}" rx="10"/>` : '';
+            return `${frame}<text class="${note?'note':''}" x="${b.x}" y="${b.y}">${spans}</text>`;
+          }
           if(k.t === 'pen') return `<path d="M${x} ${y}L${k.pts.join(' ')}"/>`;
           return `<path transform="translate(${x} ${y})" d="${ASG_STAMPS[k.t]}"/>`;
         }).join('');
         pg.holder.innerHTML = '';
         state.lines.filter(l=> l.p === p).forEach(l=>{
+          const tag = editLines
+            ? el(`<select class="asg-tag${l.q?'':' empty'}"><option value="">Q?</option>${Array.from({length:total}, (_,i)=>`<option value="${i+1}"${l.q===i+1?' selected':''}>Q${i+1}</option>`).join('')}</select>`)
+            : l.q ? el(`<span class="asg-tag">Q${l.q}</span>`) : null;
+          if(tag){ tag.style.top = l.y*100 + '%'; pg.holder.appendChild(tag); if(editLines) tag.addEventListener('change', ()=>{ l.q = +tag.value || null; paint(); }); }
+          if(l.top) return;
           const line = el(`<div class="asg-line" style="top:${l.y*100}%">${editLines ? '<button class="grip" aria-label="Move line">⋮⋮</button><button class="x" aria-label="Remove line">✕</button>' : ''}</div>`);
           if(editLines){
             $('.x', line).addEventListener('click', ()=>{ state.lines.splice(state.lines.indexOf(l),1); paint(); });
@@ -269,7 +303,11 @@ function asgAnnotate(box, a, sub, key, admin){
         });
       });
       const c = $('.asg-count', box);
-      if(c) c.textContent = a.questionCount ? `${state.lines.length + 1} of ${a.questionCount} answers` : `${state.lines.length} lines`;
+      if(c && a.questionCount){
+        const have = new Set(state.lines.map(l=> l.q));
+        const miss = Array.from({length:a.questionCount}, (_,i)=> i+1).filter(n=> !have.has(n));
+        c.textContent = miss.length ? 'Not attempted: ' + miss.map(n=>'Q'+n).join(', ') : 'All questions marked';
+      }
     }
     if(admin){
       tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['erase','Eraser'],['undo','Undo']]
@@ -280,16 +318,46 @@ function asgAnnotate(box, a, sub, key, admin){
         tool = b.dataset.k; $all('button', tools).forEach(x=> x.classList.toggle('active', x === b)); paint();
       });
     } else if(editLines){
-      tools.innerHTML = '<div class="asg-q">Swipe sideways on the page between two answers to draw a line.\n<b class="asg-count"></b></div>';
+      tools.innerHTML = '<div class="asg-q">Swipe sideways between two answers to draw a line. Then pick the question number of each part.\n<b class="asg-count"></b></div>';
       foot.innerHTML = `<button class="btn btn-primary">Done</button>${sub.sirLines ? '' : '<button class="btn-sm btn-ghost">I can’t, Sir will do it</button>'}`;
       const [ok, sir] = $all('button', foot);
       const save = data=> db.collection('submissions').doc(key).update(data).then(()=>{ box.remove(); toast('Saved'); }).catch(()=> toast('Couldn’t save'));
       ok.addEventListener('click', ()=>{
-        if(a.questionCount && state.lines.length !== a.questionCount - 1) return toast(`Draw ${a.questionCount - 1} lines`);
+        if(state.lines.some(l=> !l.q)) return toast('Pick every Q number');
         save({ lines:state.lines, linesDone:true });
       });
       if(sir) sir.addEventListener('click', ()=> save({ sirLines:true }));
     }
+    // page pictures for the AI, in the same order as the pages on screen
+    state.pictures = ()=> pages.map(({img})=>{
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, 1200/w);
+      const c = document.createElement('canvas'); c.width = w*k; c.height = h*k;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+    });
+    state.tags = ()=> state.lines.filter(l=> l.q).map(l=> `Q${l.q} starts on page ${l.p+1} at y=${Math.round(l.y*1000)}`).join('; ');
+    // replaces earlier AI marks and keeps the teacher's own
+    state.addAi = list=>{
+      state.ink.splice(0, state.ink.length, ...state.ink.filter(k=> !k.ai));
+      const floor = {};
+      let n = 0;
+      list.slice().sort((a,b)=> a.page - b.page || a.y - b.y).forEach(m=>{
+        const p = m.page - 1, pg = pages[p];
+        if(!pg) return;
+        const x = Math.max(20, Math.min(980, m.x)), y = Math.round(Math.max(20, Math.min(980, m.y))/1000*pg.H), text = String(m.text || '').trim();
+        if(ASG_STAMPS[m.type]) state.ink.push({ p, t:m.type, pts:[x,y], ai:true });
+        else if(m.type === 'score' && text) state.ink.push({ p, t:'text', pts:[x,y], s:text, ai:true });
+        else if(m.type === 'note' && text){
+          const note = { p, t:'note', pts:[1010, Math.max(y, floor[p] || 40), x, y], s:text, ai:true };
+          floor[p] = note.pts[1] + asgTextBox(note).h + 30;
+          state.ink.push(note);
+        } else return;
+        n++;
+      });
+      paint();
+      return n;
+    };
+    box.asg = state;
     paint();
     return state;
   });
@@ -315,11 +383,13 @@ function asgAiPanel(box, a, key){
       await loaded;
       const text = scheme.value.trim();
       if(text !== saved){ await doc.set({ text }); saved = text; }
-      const r = (await asgCall({ action:'aicheck', key })).result;
+      if(!box.asg) throw new Error('wait for the copy to load');
+      const r = (await asgCall({ action:'aicheck', key, pages: box.asg.pictures(), tags: box.asg.tags() })).result;
+      const placed = box.asg.addAi(r.marks || []);
       const total = Math.min(a.totalMarks, r.questions.reduce((n,q)=> n + (+q.marks || 0), 0));
       out.innerHTML = (r.hasScheme ? '' : '<div class="asg-err">No marking scheme: check these marks extra carefully.</div>')
         + r.questions.map(q=> `<div class="asg-q"><b>Q${esc(q.q)}: ${esc(q.marks)}/${esc(q.max)}</b>${q.unclear ? ' <span class="badge badge-paid">Check this</span>' : ''}\n${esc(q.comment)}</div>`).join('')
-        + `<button class="btn-sm btn-success">Use ${total}/${a.totalMarks} and comments</button>`;
+        + `<p>${placed} marks placed on the pages. Check each one.</p><button class="btn-sm btn-success">Use ${total}/${a.totalMarks} and comments</button>`;
       asgMath(out);
       $('.btn-success', out).addEventListener('click', ()=>{
         $('.asg-mark', box).value = total;
