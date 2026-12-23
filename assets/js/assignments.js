@@ -163,7 +163,7 @@ const asgStamp = sub=> (sub.submittedAt && sub.submittedAt.seconds) || 0;
 const asgDraftFor = (sub, d)=> d && d.stamp === asgStamp(sub) ? d : null;
 function asgSaveDraft(box, sub, key){
   const x = box.asg;
-  return asgDraftRef(key).set({ stamp:asgStamp(sub), lines:x.lines, ink:x.ink, marks:$('.asg-mark', box).value, comment:$('.field textarea', box).value, questions:box.aiQuestions || [] });
+  return asgDraftRef(key).set({ stamp:asgStamp(sub), lines:x.lines, ink:x.ink, marks:$('.asg-mark', box).value, comment:$('.asg-comment', box).value, questions:box.aiQuestions || [] });
 }
 
 // a submitted copy: the student views it; with admin=true the teacher also marks and publishes
@@ -176,7 +176,7 @@ function openCopy(a, sub, key, admin, done){
       <details class="asg-key"><summary>Marking scheme (only you see it)</summary><textarea rows="6" placeholder="Model answers with marks per question"></textarea>
         <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Upload model answers (PDF or images)</b><span>Once per assignment. A new upload replaces the old one.</span></label></details>
       <button class="btn-sm btn-ghost asg-ai">AI check</button><div class="asg-aiout"></div>
-      <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn btn-primary">Publish result</button></details>`
+      <div class="field"><label>Comment</label><textarea class="asg-comment" rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn btn-primary">Publish result</button></details>`
     : `${sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}${copy}<div class="asg-foot"></div>`}</div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
@@ -187,7 +187,8 @@ function openCopy(a, sub, key, admin, done){
     const d = asgDraftFor(sub, snap.exists ? snap.data() : null);
     if(d){
       sub = Object.assign({}, sub, { lines:d.lines, ink:d.ink });
-      $('.asg-mark', box).value = d.marks; $('.field textarea', box).value = d.comment; box.aiQuestions = d.questions;
+      $('.asg-mark', box).value = d.marks; $('.asg-comment', box).value = d.comment; box.aiQuestions = d.questions || [];
+      asgShowReport(box, a);
       toast('Draft restored');
     }
     return true;
@@ -209,7 +210,7 @@ function openCopy(a, sub, key, admin, done){
     const m = $('.asg-mark', box).value, n = +m;
     if(m === '' || n < 0 || n > a.totalMarks) return toast('Check the marks');
     if(!marks) return toast('Wait for the copy to load');
-    db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('.field textarea', box).value.trim(), lines:marks.lines, ink:marks.ink })
+    db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('.asg-comment', box).value.trim(), lines:marks.lines, ink:marks.ink })
       .then(()=> asgSaveDraft(box, sub, key).catch(e=> console.error(e)))
       .then(()=>{ box.remove(); toast('Published'); done(); }).catch(()=> toast('Couldn’t publish'));
   });
@@ -461,6 +462,36 @@ function asgAnnotate(box, a, sub, key, admin){
   });
 }
 
+// feedback per question or part; a question the teacher has edited survives an AI recheck as a whole (so it is never counted twice)
+const asgMain = q=> (String(q.q).match(/\d+/) || [String(q.q)])[0];
+function asgMergeReport(old, fresh){
+  const mine = new Set(old.filter(q=> q.edited).map(asgMain));
+  return old.filter(q=> mine.has(asgMain(q))).concat(fresh.filter(q=> !mine.has(asgMain(q))))
+    .sort((a,b)=> String(a.q).localeCompare(String(b.q), undefined, { numeric:true }));
+}
+const ASG_FIELDS = [['comment','Examiner remark'],['wrote','What you wrote or missed'],['expected','What was expected'],['why','Why marks were cut'],['improve','How to improve']];
+function asgShowReport(box, a){
+  const out = $('.asg-aiout', box), list = box.aiQuestions || [];
+  out.innerHTML = '';
+  if(!list.length) return;
+  list.forEach(q=>{
+    const card = el(`<details class="asg-q"><summary><b></b>${q.unclear ? ' <span class="badge badge-paid">Check this</span>' : ''}</summary><div class="field"><label>Marks out of ${esc(q.max)}</label><input type="number" step="0.5" min="0"></div>${ASG_FIELDS.map(f=>`<div class="field"><label>${f[1]}</label><textarea rows="2" data-f="${f[0]}"></textarea></div>`).join('')}</details>`);
+    const head = ()=>{ $('b', card).textContent = `Q${q.q}: ${q.marks}/${q.max}`; };
+    const mark = $('input', card);
+    mark.value = q.marks; head();
+    mark.addEventListener('input', ()=>{ if(mark.value === '') return; q.marks = Math.max(0, Math.min(+q.max, +mark.value)); q.edited = true; head(); });
+    $all('textarea', card).forEach(t=>{ t.value = q[t.dataset.f] || ''; t.addEventListener('input', ()=>{ q[t.dataset.f] = t.value; q.edited = true; }); });
+    out.appendChild(card);
+  });
+  const use = el('<button class="btn-sm btn-success">Use total and remarks</button>');
+  use.addEventListener('click', ()=>{
+    $('.asg-mark', box).value = Math.min(a.totalMarks, list.reduce((n,q)=> n + (+q.marks || 0), 0));
+    $('.asg-comment', box).value = list.map(q=> `Q${q.q} (${q.marks}/${q.max}): ${q.comment}`).join('\n');
+    toast('Filled in');
+  });
+  out.appendChild(use);
+}
+
 // AI suggestion for the teacher only: nothing is saved until Publish, and then only what the teacher leaves in the fields
 function asgAiPanel(box, a, key){
   const doc = db.collection('assignments').doc(a.id).collection('private').doc('key');
@@ -484,16 +515,10 @@ function asgAiPanel(box, a, key){
       if(!box.asg) throw new Error('wait for the copy to load');
       const r = (await asgCall({ action:'aicheck', key, pages: box.asg.pictures(), tags: box.asg.tags() })).result;
       const placed = box.asg.addAi(r.marks || []);
-      box.aiQuestions = r.questions;
       const total = Math.min(a.totalMarks, r.questions.reduce((n,q)=> n + (+q.marks || 0), 0));
-      out.innerHTML = (r.hasScheme ? '' : '<div class="asg-err">No marking scheme: check these marks extra carefully.</div>')
-        + r.questions.map(q=> `<div class="asg-q"><b>Q${esc(q.q)}: ${esc(q.marks)}/${esc(q.max)}</b>${q.unclear ? ' <span class="badge badge-paid">Check this</span>' : ''}\n${esc(q.comment)}</div>`).join('')
-        + `<p>${placed} marks placed on the pages. Check each one.</p><button class="btn-sm btn-success">Use ${total}/${a.totalMarks} and comments</button>`;
-      asgMath(out);
-      $('.btn-success', out).addEventListener('click', ()=>{
-        $('.asg-mark', box).value = total;
-        $('.field textarea', box).value = r.questions.map(q=> `Q${q.q} (${q.marks}/${q.max}): ${q.comment}`).join('\n');
-      });
+      box.aiQuestions = asgMergeReport(box.aiQuestions || [], r.questions || []);
+      asgShowReport(box, a);
+      out.insertAdjacentHTML('afterbegin', (r.hasScheme ? '' : '<div class="asg-err">No marking scheme: check these marks extra carefully.</div>') + `<p>${placed} marks placed on the pages. Check each one.</p>`);
     }catch(e){ console.error(e); out.innerHTML = `<div class="asg-err">AI check failed: ${esc(e.message)}</div>`; }
     btn.disabled = false; btn.textContent = 'AI check';
   });
