@@ -4156,15 +4156,15 @@ function renderAdminCalendar(container){
 
 /* ---------- Assignments (create, activate) ---------- */
 function renderAsgCreate(container){
-  const root = el(`<div><div class="card"><div class="card-title">New assignment</div>
+  const root = el(`<div><div class="card asg-new"><div class="card-title">New assignment</div>
     <div class="field"><label>Title</label><input id="aTitle"></div>
     <div class="field"><label>Subject</label><input id="aSubject"></div>
-    <div class="field"><label>Batch</label><select id="aBatch"><option value="${GENERAL_BATCH_ID}">Free Demo</option></select></div>
-    <div class="field"><label>Type</label><select id="aMode"><option value="timed">Timed</option><option value="practice">Practice</option></select></div>
-    <div class="field"><label>Writing minutes (Timed)</label><input id="aWrite" type="number" value="45"></div>
-    <div class="field"><label>Upload minutes (Timed)</label><input id="aUpload" type="number" value="10"></div>
-    <div class="field"><label>Total marks</label><input id="aMarks" type="number" value="20"></div>
-    <div class="field"><label>Number of questions</label><input id="aCount" type="number" min="1"></div>
+    <div class="field half"><label>Batch</label><select id="aBatch"><option value="${GENERAL_BATCH_ID}">Free Demo</option></select></div>
+    <div class="field half"><label>Type</label><select id="aMode"><option value="timed">Timed</option><option value="practice">Practice</option></select></div>
+    <div class="field half"><label>Writing minutes</label><input id="aWrite" type="number" value="45"></div>
+    <div class="field half"><label>Upload minutes</label><input id="aUpload" type="number" value="10"></div>
+    <div class="field half"><label>Total marks</label><input id="aMarks" type="number" value="20"></div>
+    <div class="field half"><label>Number of questions</label><input id="aCount" type="number" min="1"></div>
     <div class="field"><label>Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
     <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
     <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
@@ -4239,7 +4239,7 @@ async function renderAsgList(body, results){
   const opts = (all, pairs)=> `<select><option value="">${all}</option>${pairs.map(p=> `<option value="${esc(p[0])}">${esc(p[1])}</option>`).join('')}</select>`;
   const uniq = k=> [...new Set(asg.map(a=> a[k]).filter(Boolean))];
   const ui = el(`<div><input type="search" class="asg-search" placeholder="${results ? 'Search student or title' : 'Search title'}"><div class="asg-filters">
-    ${results ? opts('All assignments', asg.map(a=>[a.id, a.title])) + opts('All status', [['submitted','To check'],['published','Published']])
+    ${results ? opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All status', [['submitted','To check'],['published','Published']])
       : opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All types', [['timed','Timed'],['practice','Practice']])}</div>
     <div></div></div>`);
   body.innerHTML = ''; body.appendChild(ui);
@@ -4257,7 +4257,7 @@ async function renderAsgList(body, results){
     list.innerHTML = '';
     if(results){
       shown = subs.map(x=> ({ x, a: asg.find(a=> a.id === x.assignmentId), n: names[x.studentId] || 'Student' }))
-        .filter(r=> r.a && (!v[0] || r.a.id === v[0]) && (!v[1] || r.x.status === v[1]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
+        .filter(r=> r.a && (!v[0] || r.a.batchId === v[0]) && (!v[1] || r.a.subject === v[1]) && (!v[2] || r.x.status === v[2]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
       shown.forEach(r=>{
         const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
           <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span></div></div>
@@ -4272,7 +4272,7 @@ async function renderAsgList(body, results){
       shown.forEach(a=>{
         const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span></div>
           <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>
-          <button class="btn-sm btn-ghost">PDF download: ${a.allowPdfDownload?'On':'Off'}</button><button class="btn-sm btn-danger">Delete</button></div></div>`);
+          <button class="btn-sm btn-ghost">PDF: ${a.allowPdfDownload?'On':'Off'}</button><button class="btn-sm btn-danger">Delete</button></div></div>`);
         const [act, pdf, del] = $all('button', card);
         const flip = f=> col.doc(a.id).update({ [f]: !a[f] }).then(reload).catch(()=> toast('Couldn’t update'));
         act.addEventListener('click', ()=> flip('active'));

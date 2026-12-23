@@ -180,6 +180,13 @@ function openCopy(a, sub, key, admin, done){
     : `${sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}${copy}<div class="asg-foot"></div>`}</div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  if(!admin && sub.status === 'published'){
+    const card = el(`<div class="asg-result"><span>Marks obtained</span><b>${esc(sub.marks)} / ${a.totalMarks}</b></div>`);
+    $('.asg-title', box).after(card);
+    ['.asg-q','.asg-down','.asg-tools','.asg-files','.asg-foot'].forEach(c=> $(c, box).hidden = true);
+    if(sub.reportId) asgReportLinks(card, key, a); else card.after(el('<p class="asg-note">The evaluated PDF is not ready yet.</p>'));
+    return;
+  }
   const holder = $('.asg-files', box);
   let marks = null;
   const save = $('.asg-save', box);
@@ -218,7 +225,7 @@ function openCopy(a, sub, key, admin, done){
     const b = e.currentTarget; b.disabled = true;
     asgPreviewPdf(box, a, sub, admin, publish).catch(x=>{ console.error(x); toast('Couldn’t make the PDF'); }).then(()=>{ b.disabled = false; });
   });
-  if(!admin && sub.status === 'published' && sub.reportId) asgReportLinks(box, a, key);
+
 }
 
 // ---------- answer lines and red pen (positions only; the file is never changed) ----------
@@ -640,9 +647,9 @@ function asgPdf(jpegs){
   return new Blob(parts, { type:'application/pdf' });
 }
 const asgBase64 = blob=> new Promise((ok, no)=>{ const f = new FileReader(); f.onload = ()=> ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(blob); });
-async function asgReportLinks(box, a, key){
+async function asgReportLinks(card, key, a){
   const host = el('<div class="asg-actions"><span>Loading evaluated PDF…</span></div>');
-  $('.asg-down', box).before(host);
+  card.after(host);
   try{
     const bin = atob((await asgCall({ action:'getreport', key })).data);
     const url = URL.createObjectURL(new Blob([Uint8Array.from(bin, c=> c.charCodeAt(0))], { type:'application/pdf' }));

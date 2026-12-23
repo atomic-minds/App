@@ -766,5 +766,16 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-box [data-d="n"],.asg-box [data-d="s"]{left:50%}.asg-box [data-d="e"],.asg-box [data-d="w"]{top:50%}
 .asg-sel{display:flex;flex-wrap:wrap;gap:4px}.asg-sel textarea{width:100%}.asg-sel button{padding:6px 10px}.asg-sel input{width:44px;height:34px}
 .asg-sel button,.asg-sel textarea{background:var(--surface);border:1px solid var(--border);border-radius:10px}
-.asg-actions{display:flex;gap:10px;align-items:stretch;margin:14px 0}.asg-actions>*{flex:1;margin:0;text-align:center;display:flex;align-items:center;justify-content:center;min-height:46px}
+.asg-sheet .asg-actions{display:flex;gap:8px;margin:12px 0}.asg-sheet .asg-actions>*{flex:1;margin:0;display:flex;align-items:center;justify-content:center;min-height:40px;font-size:13px;text-decoration:none}
 .asg-aiout{margin-bottom:14px}.asg-panel .field{margin-top:14px}
+/* assignments: compact cards and create form */
+.sheet.asg-sheet{transform:none;transition:none;overscroll-behavior:contain}
+.asg-result{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-size:13px}
+.asg-result b{font-size:20px}.asg-note{font-size:13px;color:var(--text-dim)}
+.card:has(>.asg-actions){padding:12px}.card>.asg-title+.asg-meta{margin:6px 0 10px}.card:has(>.asg-actions) .asg-title{font-size:15px}
+.card>.asg-actions{display:flex;gap:6px;margin:0}.card>.asg-actions>button{flex:1;margin:0;padding:6px 8px;min-height:32px;font-size:12.5px;white-space:nowrap}
+.asg-new{display:grid;grid-template-columns:1fr 1fr;column-gap:8px;padding:12px}
+.asg-new>*{grid-column:1/-1;min-width:0}.asg-new>.field.half{grid-column:auto}
+.asg-new .card-title{font-size:15px}.asg-new .field{margin:0 0 8px}.asg-new label{font-size:12px}
+.asg-new input,.asg-new select,.asg-new textarea{padding:8px 10px;font-size:13px;border-radius:10px}
+.asg-new textarea{min-height:110px;height:110px}.asg-new .asg-pick{padding:10px;margin:8px 0}.asg-new .asg-pick b{font-size:13px}
