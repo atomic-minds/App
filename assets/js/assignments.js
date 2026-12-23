@@ -82,7 +82,7 @@ function renderAssignmentsTab(container){
     });
   }
   $('.tab-filter', root).addEventListener('click', e=>{
-    const b = e.target.closest('button'); if(!b) return;
+    const b = e.target.closest('button'); if(!b || !b.dataset.k) return;
     mode = b.dataset.m; $all('.tab-filter button', root).forEach(x=> x.classList.toggle('active', x===b)); paint();
   });
   const fail = err=>{ console.error(err); list.innerHTML = '<div class="card">Couldn’t load assignments.</div>'; };
@@ -157,6 +157,15 @@ function asgAwake(box){
   get();
 }
 
+// teacher-only draft: students cannot read it. The stamp drops a draft left over from a deleted copy.
+const asgDraftRef = key=> db.collection('submissions').doc(key).collection('private').doc('draft');
+const asgStamp = sub=> (sub.submittedAt && sub.submittedAt.seconds) || 0;
+const asgDraftFor = (sub, d)=> d && d.stamp === asgStamp(sub) ? d : null;
+function asgSaveDraft(box, sub, key){
+  const x = box.asg;
+  return asgDraftRef(key).set({ stamp:asgStamp(sub), lines:x.lines, ink:x.ink, marks:$('.asg-mark', box).value, comment:$('.field textarea', box).value, questions:box.aiQuestions || [] });
+}
+
 // a submitted copy: the student views it; with admin=true the teacher also marks and publishes
 function openCopy(a, sub, key, admin, done){
   const copy = '<div class="asg-down"></div><div class="asg-tools"></div><div class="asg-files">Loading copy…</div>';
@@ -167,19 +176,33 @@ function openCopy(a, sub, key, admin, done){
       <details class="asg-key"><summary>Marking scheme (only you see it)</summary><textarea rows="6" placeholder="Model answers with marks per question"></textarea>
         <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Upload model answers (PDF or images)</b><span>Once per assignment. A new upload replaces the old one.</span></label></details>
       <button class="btn-sm btn-ghost asg-ai">AI check</button><div class="asg-aiout"></div>
-      <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn btn-primary">Publish result</button></details>`
+      <div class="field"><label>Comment</label><textarea rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn btn-primary">Publish result</button></details>`
     : `${sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}${copy}<div class="asg-foot"></div>`}</div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
   const holder = $('.asg-files', box);
   let marks = null;
-  asgCall({ action:'getcopy', key }).then(o=>{
+  const save = $('.asg-save', box);
+  const draft = !admin ? Promise.resolve() : asgDraftRef(key).get().then(snap=>{
+    const d = asgDraftFor(sub, snap.exists ? snap.data() : null);
+    if(d){
+      sub = Object.assign({}, sub, { lines:d.lines, ink:d.ink });
+      $('.asg-mark', box).value = d.marks; $('.field textarea', box).value = d.comment; box.aiQuestions = d.questions;
+      toast('Draft restored');
+    }
+    return true;
+  }).catch(e=>{ console.error(e); toast('Draft not loaded'); return false; });
+  if(save) save.addEventListener('click', ()=>{
+    save.disabled = true;
+    asgSaveDraft(box, sub, key).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
+  });
+  Promise.all([asgCall({ action:'getcopy', key }), draft]).then(([o, ok])=>{
     holder.textContent = '';
     if(admin || a.allowPdfDownload) o.files.forEach((f,i)=>{
       const ext = f.type === 'application/pdf' ? 'pdf' : f.type.split('/')[1];
       $('.asg-down', box).appendChild(el(`<a class="btn-sm btn-ghost" download="${esc(a.title)}_${i+1}.${ext}" href="data:${f.type};base64,${f.data}">Download ${ext === 'pdf' ? 'PDF' : 'page ' + (i+1)}</a>`));
     });
-    return asgShowFiles(holder, o.files).then(()=> asgAnnotate(box, a, sub, key, !!admin)).then(x=>{ marks = x; });
+    return asgShowFiles(holder, o.files).then(()=> asgAnnotate(box, a, sub, key, !!admin)).then(x=>{ marks = x; if(save) save.disabled = !ok; });
   }).catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the copy: ' + e.message; });
   if(admin) asgAiPanel(box, a, key);
   if(admin) $('.btn-primary', box).addEventListener('click', ()=>{
@@ -187,6 +210,7 @@ function openCopy(a, sub, key, admin, done){
     if(m === '' || n < 0 || n > a.totalMarks) return toast('Check the marks');
     if(!marks) return toast('Wait for the copy to load');
     db.collection('submissions').doc(key).update({ status:'published', marks:n, comment:$('.field textarea', box).value.trim(), lines:marks.lines, ink:marks.ink })
+      .then(()=> asgSaveDraft(box, sub, key).catch(e=> console.error(e)))
       .then(()=>{ box.remove(); toast('Published'); done(); }).catch(()=> toast('Couldn’t publish'));
   });
 }
@@ -197,30 +221,47 @@ const ASG_STAMPS = {   // hand-drawn shapes, centred on the tap
   cross:'M-25 -27C-8 -8 8 9 27 25M24 -28C9 -12 -9 7 -26 28',
   circle:'M22 -34C-12 -46 -54 -24 -50 6C-46 36 6 46 36 28C64 8 52 -30 8 -38'
 };
-// wraps a remark inside the page; returns its box in page units
+// text box in page units; wraps by real text width and grows downwards so nothing is clipped
+const asgMeasure = document.createElement('canvas').getContext('2d');
+const asgFont = k=> `${k.b === false ? 400 : k.b ? 700 : 600} ${k.fs || (k.t === 'note' ? 29 : 46)}px ${k.t === 'note' ? 'system-ui,sans-serif' : 'Caveat,cursive'}`;
 function asgTextBox(k){
-  const note = k.t === 'note', max = note ? 20 : 26, rows = [''];
-  String(k.s).split(/\s+/).forEach(word=>{
-    const n = rows.length - 1;
-    if(rows[n] && (rows[n] + ' ' + word).length > max) rows.push(word); else rows[n] = rows[n] ? rows[n] + ' ' + word : word;
+  const note = k.t === 'note', fs = k.fs || (note ? 29 : 46), lh = Math.round(fs*1.25);
+  asgMeasure.font = asgFont(k);
+  const wide = t=> asgMeasure.measureText(t).width;
+  const w = k.w || (note ? 320 : Math.min(460, Math.ceil(wide(String(k.s))) + 20)), rows = [];
+  String(k.s).split('\n').forEach(part=>{
+    let row = '';
+    part.split(/\s+/).forEach(word=>{
+      if(row && wide(row + ' ' + word) <= w - 20){ row += ' ' + word; return; }
+      if(row) rows.push(row);
+      row = '';
+      for(const ch of word){ if(row && wide(row + ch) > w - 20){ rows.push(row); row = ''; } row += ch; }
+    });
+    rows.push(row);
   });
-  const lh = note ? 36 : 46, w = note ? 320 : Math.min(460, Math.max(...rows.map(r=>r.length))*18 + 20);
   const right = note || k.pts[0] > 1000 ? 1335 : 995;
-  return { rows, lh, x:Math.max(5, Math.min(k.pts[0], right - w)), y:k.pts[1], w, h:rows.length*lh };
+  return { rows, lh, fs, w, h:Math.max(k.h || 0, rows.length*lh + 10), x:k.w ? k.pts[0] : Math.max(5, Math.min(k.pts[0], right - w)), y:k.pts[1] };
 }
-const asgOnText = (k, x, y)=>{ const b = asgTextBox(k); return x >= b.x && x <= b.x + b.w && y >= b.y - 40 && y <= b.y - 40 + b.h; };
+// selection frame of a mark: text boxes can be resized, tick / cross / circle only moved
+const asgFrame = k=>{ if(k.s === undefined) return { x:k.pts[0]-55, y:k.pts[1]-55, w:110, h:110 }; const b = asgTextBox(k); return { x:b.x, y:b.y - b.fs, w:b.w, h:b.h }; };
+const asgOnText = (k, x, y)=>{ const f = asgFrame(k); return x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h; };
+function asgAutoFit(k){
+  const h = asgFrame(k).h;
+  k.h = h;
+  for(k.fs = 90; k.fs > 14; k.fs--){ const b = asgTextBox(k); if(b.rows.length*b.lh + 10 <= h) break; }
+}
 
 function asgAnnotate(box, a, sub, key, admin){
   if(!document.getElementById('asgHand')) document.head.appendChild(el('<link id="asgHand" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap">'));
   const state = { lines:(sub.lines || []).slice(), ink:(sub.ink || []).slice() };
   const editLines = admin || (sub.status === 'submitted' && !sub.linesDone);
   const tools = $('.asg-tools', box), foot = $('.asg-foot', box), NS = 'http://www.w3.org/2000/svg';
-  let tool = admin ? 'scroll' : 'lines';
+  let tool = admin ? 'scroll' : 'lines', sel = null;
   // the part above the first line also needs a question number
   if(!state.lines.some(l=> l.top)) state.lines.push({ p:0, y:0, top:true });
   const total = a.questionCount || 20;
   const imgs = Array.from($('.asg-files', box).children);
-  const vbW = admin || state.ink.some(k=> k.t === 'note') ? 1340 : 1000;
+  const vbW = admin || state.ink.some(k=> k.t === 'note' || k.w) ? 1340 : 1000;
   return Promise.all(imgs.map(n=> n.decode ? n.decode().catch(()=>{}) : null)).then(()=>{
     const pages = imgs.map((img, p)=>{
       const wrap = el('<div class="asg-page"><div></div></div>'), svg = document.createElementNS(NS,'svg');
@@ -228,26 +269,25 @@ function asgAnnotate(box, a, sub, key, admin){
       img.replaceWith(wrap); svg.setAttribute('viewBox', `0 0 ${vbW} ${H}`); img.style.width = 100000/vbW + '%';
       wrap.insertBefore(img, wrap.firstChild); wrap.insertBefore(svg, wrap.lastChild);
       const pos = e=>{ const r = svg.getBoundingClientRect(); return [Math.round((e.clientX-r.left)/r.width*vbW), Math.round((e.clientY-r.top)/r.height*H)]; };
-      let from = null, stroke = null, drag = null;
+      let from = null, stroke = null;
       wrap.addEventListener('pointerdown', e=>{
-        if(e.target.closest('.asg-line, .asg-tag')) return;
+        if(e.target.closest('.asg-line, .asg-tag, .asg-box')) return;
         from = pos(e);
-        if(tool === 'text'){
-          const k = state.ink.filter(k=> k.p === p && k.s !== undefined && asgOnText(k, ...from)).pop();
-          if(k){ drag = { k, dx:from[0] - asgTextBox(k).x, dy:from[1] - k.pts[1] }; wrap.setPointerCapture(e.pointerId); }
-        }
         if(tool === 'erase'){ wrap.setPointerCapture(e.pointerId); erase(p, from); }
         if(tool === 'pen'){ stroke = { p, t:'pen', pts:from.slice() }; state.ink.push(stroke); wrap.setPointerCapture(e.pointerId); }
       });
-      wrap.addEventListener('pointermove', e=>{ if(drag){ const [x,y] = pos(e); drag.k.pts.splice(0, 2, x - drag.dx, y - drag.dy); return paint(); } if(tool === 'erase' && from) return erase(p, pos(e)); if(stroke){ stroke.pts.push(...pos(e)); paint(); } });
-      wrap.addEventListener('pointercancel', ()=>{ from = stroke = drag = null; });
+      wrap.addEventListener('pointermove', e=>{ if(tool === 'erase' && from) return erase(p, pos(e)); if(stroke){ stroke.pts.push(...pos(e)); paint(); } });
+      wrap.addEventListener('pointercancel', ()=>{ from = stroke = null; });
       wrap.addEventListener('pointerup', e=>{
         if(!from) return;
-        if(drag){ from = drag = null; return; }
         const [x,y] = pos(e), dx = x - from[0], dy = y - from[1], tap = Math.abs(dx) < 15 && Math.abs(dy) < 15;
         if(tool === 'lines' && editLines && Math.abs(dx) > 200 && Math.abs(dy) < 80) state.lines.push({ p, y:from[1]/H });
+        else if(tap && tool === 'text'){
+          sel = state.ink.filter(k=> k.p === p && k.t !== 'pen' && asgOnText(k, x, y)).pop() || null;
+          const t = $('input.asg-search', tools).value.trim();
+          if(!sel){ if(!t) return toast('Tap a mark, or type a remark first'); sel = { p, t:'text', pts:[x,y], s:t }; state.ink.push(sel); $('input.asg-search', tools).value = ''; }
+        }
         else if(tap && ASG_STAMPS[tool]) state.ink.push({ p, t:tool, pts:[x,y] });
-        else if(tap && tool === 'text'){ const t = $('input', tools).value.trim(); if(!t) return toast('Type the remark first'); state.ink.push({ p, t:'text', pts:[x,y], s:t }); }
         from = stroke = null; paint();
       });
       return { wrap, svg, holder:wrap.lastChild, img, H };
@@ -268,20 +308,77 @@ function asgAnnotate(box, a, sub, key, admin){
       const left = state.ink.filter(k=> !hit(k));
       if(left.length !== state.ink.length){ state.ink.splice(0, state.ink.length, ...left); paint(); }
     }
+    function draw(pg, p){
+      pg.svg.innerHTML = state.ink.filter(k=> k.p === p).map(k=>{
+        const [x,y] = k.pts;
+        if(k.s !== undefined){
+          const b = asgTextBox(k), note = k.t === 'note', al = k.al || 'start';
+          const tx = al === 'middle' ? b.x + b.w/2 : al === 'end' ? b.x + b.w - 10 : b.x + 10;
+          const col = /^#[0-9a-f]{6}$/i.test(k.c) ? `;fill:${k.c}` : '';
+          const spans = b.rows.map((r,i)=>`<tspan x="${tx}" dy="${i?b.lh:0}">${esc(r)}</tspan>`).join('');
+          const frame = note ? `${k.pts.length > 3 ? `<path class="lead" d="M${k.pts[2]} ${k.pts[3]}L${b.x} ${b.y - 10}"/>` : ''}<rect x="${b.x}" y="${b.y - b.fs}" width="${b.w}" height="${b.h}" rx="10"/>` : '';
+          return `${frame}<text text-anchor="${al}" style="font:${asgFont(k)}${col}" x="${tx}" y="${b.y}">${spans}</text>`;
+        }
+        if(k.t === 'pen') return `<path d="M${x} ${y}L${k.pts.join(' ')}"/>`;
+        return `<path transform="translate(${x} ${y})" d="${ASG_STAMPS[k.t]}"/>`;
+      }).join('');
+    }
+    const place = (node, k, H)=>{ const f = asgFrame(k); Object.assign(node.style, { left:f.x/vbW*100+'%', top:f.y/H*100+'%', width:f.w/vbW*100+'%', height:f.h/H*100+'%' }); };
+    function frame(pg){
+      const k = sel, node = el('<div class="asg-box">' + (k.s === undefined ? '' : ['n','s','e','w','nw','ne','sw','se'].map(d=>`<i data-d="${d}"></i>`).join('')) + '</div>');
+      place(node, k, pg.H); pg.holder.appendChild(node);
+      node.addEventListener('pointerdown', e=>{
+        e.preventDefault(); e.stopPropagation(); node.setPointerCapture(e.pointerId);
+        const d = e.target.dataset.d || '', f = asgFrame(k), r = pg.wrap.getBoundingClientRect(), unit = vbW/r.width, sx = e.clientX, sy = e.clientY, pts = k.pts.slice();
+        node.onpointermove = m=>{
+          const dx = Math.round((m.clientX-sx)*unit), dy = Math.round((m.clientY-sy)*unit);
+          if(!dx && !dy) return;
+          delete k.ai;
+          if(!d){ k.pts[0] = Math.max(0, Math.min(vbW - f.w, (k.s === undefined ? pts[0] : f.x) + dx)); k.pts[1] = Math.max(0, Math.min(pg.H, pts[1] + dy)); }
+          else {
+            let x = f.x, y = f.y, w = f.w, h = f.h;
+            if(d.includes('e')) w = f.w + dx;
+            if(d.includes('s')) h = f.h + dy;
+            if(d.includes('w')){ w = f.w - dx; x = f.x + f.w - Math.max(60, w); }
+            if(d.includes('n')){ h = f.h - dy; y = f.y + f.h - Math.max(30, h); }
+            k.w = Math.max(60, w); k.h = Math.max(30, h); k.pts[0] = x; k.pts[1] = y + asgTextBox(k).fs;
+          }
+          draw(pg, k.p); place(node, k, pg.H);
+        };
+        node.onpointerup = node.onpointercancel = ()=>{ node.onpointermove = null; paint(); };
+      });
+    }
+    function panel(){
+      const host = $('.asg-sel', tools); if(!host) return;
+      if(host.of === sel) return;
+      host.of = sel; host.innerHTML = '';
+      if(!sel) return;
+      const text = sel.s !== undefined;
+      host.innerHTML = (text ? '<textarea rows="2"></textarea><button data-a="less">A−</button><button data-a="more">A+</button><button data-a="bold">B</button><button data-a="start">⇤</button><button data-a="middle">↔</button><button data-a="end">⇥</button><button data-a="fit">Auto-fit</button><input type="color">' : '') + '<button data-a="del">Delete</button>';
+      const change = f=>{ f(); delete sel.ai; paint(); };
+      if(text){
+        const t = $('textarea', host), c = $('input', host);
+        t.value = sel.s; c.value = sel.c || '#e02424';
+        t.addEventListener('input', ()=> change(()=>{ sel.s = t.value; }));
+        c.addEventListener('input', ()=> change(()=>{ sel.c = c.value; }));
+      }
+      host.onclick = e=>{
+        const a = e.target.dataset.a; if(!a) return;
+        if(a === 'del'){ state.ink.splice(state.ink.indexOf(sel), 1); return paint(); }
+        change(()=>{
+          if(a === 'less' || a === 'more') sel.fs = Math.max(14, Math.min(90, asgTextBox(sel).fs + (a === 'more' ? 3 : -3)));
+          else if(a === 'bold') sel.b = !sel.b;
+          else if(a === 'fit') asgAutoFit(sel);
+          else sel.al = a;
+        });
+      };
+    }
     function paint(){
+      if(sel && (tool !== 'text' || !state.ink.includes(sel))) sel = null;
+      panel();
       pages.forEach((pg, p)=>{
         pg.wrap.dataset.tool = tool;
-        pg.svg.innerHTML = state.ink.filter(k=> k.p === p).map(k=>{
-          const [x,y] = k.pts;
-          if(k.s !== undefined){
-            const b = asgTextBox(k), note = k.t === 'note';
-            const spans = b.rows.map((r,i)=>`<tspan x="${b.x + (note?10:0)}" dy="${i?b.lh:0}">${esc(r)}</tspan>`).join('');
-            const frame = note ? `${k.pts.length > 3 ? `<path class="lead" d="M${k.pts[2]} ${k.pts[3]}L${b.x} ${b.y - 10}"/>` : ''}<rect x="${b.x}" y="${b.y - 34}" width="${b.w}" height="${b.h + 14}" rx="10"/>` : '';
-            return `${frame}<text class="${note?'note':''}" x="${b.x}" y="${b.y}">${spans}</text>`;
-          }
-          if(k.t === 'pen') return `<path d="M${x} ${y}L${k.pts.join(' ')}"/>`;
-          return `<path transform="translate(${x} ${y})" d="${ASG_STAMPS[k.t]}"/>`;
-        }).join('');
+        draw(pg, p);
         pg.holder.innerHTML = '';
         state.lines.filter(l=> l.p === p).forEach(l=>{
           const tag = editLines
@@ -301,6 +398,7 @@ function asgAnnotate(box, a, sub, key, admin){
           }
           pg.holder.appendChild(line);
         });
+        if(sel && sel.p === p) frame(pg);
       });
       const c = $('.asg-count', box);
       if(c && a.questionCount){
@@ -311,9 +409,9 @@ function asgAnnotate(box, a, sub, key, admin){
     }
     if(admin){
       tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['erase','Eraser'],['undo','Undo']]
-        .map(t=>`<button data-k="${t[0]}" class="${t[0]===tool?'active':''}">${t[1]}</button>`).join('') + '</div><input class="asg-search" placeholder="Remark or marks, then tap the page">';
+        .map(t=>`<button data-k="${t[0]}" class="${t[0]===tool?'active':''}">${t[1]}</button>`).join('') + '</div><input class="asg-search" placeholder="Remark or marks, then tap the page"><div class="asg-sel"></div>';
       tools.addEventListener('click', e=>{
-        const b = e.target.closest('button'); if(!b) return;
+        const b = e.target.closest('button'); if(!b || !b.dataset.k) return;
         if(b.dataset.k === 'undo'){ state.ink.pop(); return paint(); }
         tool = b.dataset.k; $all('button', tools).forEach(x=> x.classList.toggle('active', x === b)); paint();
       });
@@ -386,6 +484,7 @@ function asgAiPanel(box, a, key){
       if(!box.asg) throw new Error('wait for the copy to load');
       const r = (await asgCall({ action:'aicheck', key, pages: box.asg.pictures(), tags: box.asg.tags() })).result;
       const placed = box.asg.addAi(r.marks || []);
+      box.aiQuestions = r.questions;
       const total = Math.min(a.totalMarks, r.questions.reduce((n,q)=> n + (+q.marks || 0), 0));
       out.innerHTML = (r.hasScheme ? '' : '<div class="asg-err">No marking scheme: check these marks extra carefully.</div>')
         + r.questions.map(q=> `<div class="asg-q"><b>Q${esc(q.q)}: ${esc(q.marks)}/${esc(q.max)}</b>${q.unclear ? ' <span class="badge badge-paid">Check this</span>' : ''}\n${esc(q.comment)}</div>`).join('')

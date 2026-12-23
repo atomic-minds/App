@@ -748,7 +748,7 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-key{margin:10px 0;font-size:13px}
 .asg-key textarea{width:100%;margin-top:8px;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:inherit;font:inherit}
 .asg-page[data-tool="text"]{touch-action:none}
-.asg-tag{position:absolute;left:2px;margin-top:3px;z-index:1;font-size:12px;font-weight:700;padding:2px 4px;border-radius:8px;border:1px solid #c026d3;background:#fff;color:#701a75}
+.asg-tag{width:auto;position:absolute;left:2px;margin-top:3px;z-index:1;font-size:12px;font-weight:700;padding:2px 4px;border-radius:8px;border:1px solid #c026d3;background:#fff;color:#701a75}
 .asg-tag.empty{background:#c026d3;color:#fff}
 .asg-panel{position:sticky;bottom:0;z-index:4;max-height:65vh;overflow-y:auto;background:var(--bg);border:1px solid var(--accent);border-radius:14px;padding:0 12px;margin-top:10px}
 .asg-panel[open]{padding-bottom:12px}
@@ -757,3 +757,12 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-page svg rect{fill:#fff5f5;stroke-width:3}
 .asg-page svg path.lead{stroke-width:2;stroke-dasharray:6 8}
 .asg-page svg text.note{font:600 29px system-ui,sans-serif;fill:#991b1b}
+
+.asg-page svg text{paint-order:stroke}
+.asg-box{position:absolute;z-index:2;border:1px dashed #2563eb;touch-action:none;cursor:move}
+.asg-box i{position:absolute;width:28px;height:28px;margin:-14px;touch-action:none}
+.asg-box i::after{content:"";position:absolute;inset:8px;border-radius:50%;background:#2563eb}
+.asg-box [data-d*="n"]{top:0}.asg-box [data-d*="s"]{top:100%}.asg-box [data-d*="w"]{left:0}.asg-box [data-d*="e"]{left:100%}
+.asg-box [data-d="n"],.asg-box [data-d="s"]{left:50%}.asg-box [data-d="e"],.asg-box [data-d="w"]{top:50%}
+.asg-sel{display:flex;flex-wrap:wrap;gap:4px}.asg-sel textarea{width:100%}.asg-sel button{padding:6px 10px}.asg-sel input{width:44px;height:34px}
+.asg-sel button,.asg-sel textarea{background:var(--surface);border:1px solid var(--border);border-radius:10px}
