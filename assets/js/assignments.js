@@ -176,7 +176,7 @@ function openCopy(a, sub, key, admin, done){
       <details class="asg-key"><summary>Marking scheme (only you see it)</summary><textarea rows="6" placeholder="Model answers with marks per question"></textarea>
         <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Upload model answers (PDF or images)</b><span>Once per assignment. A new upload replaces the old one.</span></label></details>
       <button class="btn-sm btn-ghost asg-ai">AI check</button><div class="asg-aiout"></div>
-      <div class="field"><label>Comment</label><textarea class="asg-comment" rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn btn-primary">Publish result</button></details>`
+      <div class="field"><label>Comment</label><textarea class="asg-comment" rows="3">${esc(sub.comment || '')}</textarea></div><button class="btn-sm btn-ghost asg-save" disabled>Save draft</button><button class="btn-sm btn-ghost asg-pdf">Preview PDF</button><button class="btn btn-primary">Publish result</button></details>`
     : `${sub.status === 'published' ? `<div class="asg-q"><b>${sub.marks}/${a.totalMarks}</b>\n${esc(sub.comment || '')}</div>` : '<div class="asg-q">Waiting to be checked.</div>'}${copy}<div class="asg-foot"></div>`}</div></div>`);
   document.body.appendChild(box);
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
@@ -193,6 +193,10 @@ function openCopy(a, sub, key, admin, done){
     }
     return true;
   }).catch(e=>{ console.error(e); toast('Draft not loaded'); return false; });
+  if(admin) $('.asg-pdf', box).addEventListener('click', e=>{
+    const b = e.currentTarget; b.disabled = true;
+    asgPreviewPdf(box, a, sub, admin).catch(x=>{ console.error(x); toast('Couldn’t make the PDF'); }).then(()=>{ b.disabled = false; });
+  });
   if(save) save.addEventListener('click', ()=>{
     save.disabled = true;
     asgSaveDraft(box, sub, key).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
@@ -456,6 +460,8 @@ function asgAnnotate(box, a, sub, key, admin){
       paint();
       return n;
     };
+    state.vbW = vbW;
+    state.sheets = ()=> pages.map(({img,H})=> ({ img, H }));
     box.asg = state;
     paint();
     return state;
@@ -522,4 +528,131 @@ function asgAiPanel(box, a, key){
     }catch(e){ console.error(e); out.innerHTML = `<div class="asg-err">AI check failed: ${esc(e.message)}</div>`; }
     btn.disabled = false; btn.textContent = 'AI check';
   });
+}
+
+// ---------- evaluated PDF: A4 pages drawn on canvas (same text boxes as the editor), then wrapped as a PDF ----------
+const ASG_W = 1240, ASG_H = 1754, ASG_M = 80;
+function asgRows(g, text, w){
+  const rows = [];
+  String(text || '').split('\n').forEach(part=>{
+    let row = '';
+    part.split(/\s+/).forEach(word=>{
+      if(row && g.measureText(row + ' ' + word).width <= w){ row += ' ' + word; return; }
+      if(row) rows.push(row);
+      row = '';
+      for(const ch of word){ if(row && g.measureText(row + ch).width > w){ rows.push(row); row = ''; } row += ch; }
+    });
+    rows.push(row);
+  });
+  return rows;
+}
+function asgDrawMarks(g, ink){
+  g.lineCap = g.lineJoin = 'round';
+  ink.forEach(k=>{
+    const [x,y] = k.pts;
+    g.save(); g.strokeStyle = g.fillStyle = '#e02424'; g.lineWidth = 6;
+    if(k.s !== undefined){
+      const b = asgTextBox(k), al = k.al || 'start';
+      if(k.t === 'note'){
+        if(k.pts.length > 3){ g.lineWidth = 2; g.setLineDash([6,8]); g.beginPath(); g.moveTo(k.pts[2], k.pts[3]); g.lineTo(b.x, b.y - 10); g.stroke(); g.setLineDash([]); }
+        g.lineWidth = 3; g.fillStyle = '#fff5f5'; g.fillRect(b.x, b.y - b.fs, b.w, b.h); g.strokeRect(b.x, b.y - b.fs, b.w, b.h); g.fillStyle = '#991b1b';
+      }
+      if(k.c) g.fillStyle = k.c;
+      g.font = asgFont(k); g.textAlign = al === 'middle' ? 'center' : al === 'end' ? 'right' : 'left';
+      b.rows.forEach((r,i)=> g.fillText(r, al === 'middle' ? b.x + b.w/2 : al === 'end' ? b.x + b.w - 10 : b.x + 10, b.y + i*b.lh));
+    } else if(k.t === 'pen'){
+      g.beginPath(); g.moveTo(x, y); for(let i=0; i<k.pts.length; i+=2) g.lineTo(k.pts[i], k.pts[i+1]); g.stroke();
+    } else { g.translate(x, y); g.stroke(new Path2D(ASG_STAMPS[k.t])); }
+    g.restore();
+  });
+}
+// d = { title, subject, student, date, marks, total, questions, ink, sheets, vbW, logo }
+function asgReportPages(d){
+  const pages = [], W = ASG_W - 2*ASG_M;
+  let g, y;
+  const font = (size, weight)=> g.font = `${weight || 400} ${size}px system-ui,sans-serif`;
+  const page = ()=>{
+    const c = document.createElement('canvas'); c.width = ASG_W; c.height = ASG_H; pages.push(c);
+    g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, ASG_W, ASG_H); y = ASG_M;
+  };
+  const room = h=>{ if(y + h > ASG_H - 110) page(); };
+  const text = (s, size, weight, color, x, w)=>{
+    font(size, weight);
+    const rows = asgRows(g, s, w || W);
+    rows.forEach(r=>{ room(size*1.4); font(size, weight); g.fillStyle = color || '#1f2937'; g.fillText(r, x || ASG_M, y + size); y += size*1.4; });
+  };
+  const rule = color=>{ g.fillStyle = color || '#d1d5db'; g.fillRect(ASG_M, y, W, 2); y += 16; };
+  // 1. summary
+  page();
+  if(d.logo){ const w = Math.min(320, 110*d.logo.width/d.logo.height); g.drawImage(d.logo, ASG_M, y, w, w*d.logo.height/d.logo.width); y += 130; }
+  text('Atomic Minds · Evaluated Answer Script', 40, 700, '#4c1d95'); rule('#7f77dd');
+  text(`Student: ${d.student}\nAssignment: ${d.title}${d.subject ? '\nSubject: ' + d.subject : ''}${d.date ? '\nSubmitted: ' + d.date : ''}`, 26);
+  y += 20; text(`Marks: ${d.marks} / ${d.total}   (${Math.round(d.marks/d.total*1000)/10}%)`, 52, 700, '#c11616'); y += 20;
+  const row = (q, m, remark, bold)=>{
+    font(23); const n = asgRows(g, remark, W - 330).length;
+    room(n*32 + 30);
+    const top = y; text(q, 23, 700, '', ASG_M, 150); y = top; text(m, 23, 700, bold ? '' : '#c11616', ASG_M + 170, 140); y = top;
+    text(remark, 23, bold ? 700 : 400, '', ASG_M + 330, W - 330); y = Math.max(y, top + 32) + 8; rule();
+  };
+  row('Question', 'Marks', 'Examiner remark', true);
+  d.questions.forEach(q=> row('Q' + q.q, `${q.marks} / ${q.max}`, q.comment || ''));
+  // 2. the student's pages with the marking
+  d.sheets.forEach((s, i)=>{
+    page();
+    text(`${d.title} · Answer script, page ${i+1} of ${d.sheets.length}`, 22, 400, '#6b7280'); rule();
+    const k = Math.min((ASG_W - 60)/d.vbW, (ASG_H - y - 100)/s.H);
+    g.save(); g.translate((ASG_W - d.vbW*k)/2, y); g.scale(k, k);
+    g.drawImage(s.img, 0, 0, 1000, s.H); asgDrawMarks(g, d.ink.filter(m=> m.p === i)); g.restore();
+  });
+  // 3. where marks were lost
+  page();
+  text('Where marks were lost & how to improve', 38, 700, '#4c1d95'); rule('#7f77dd');
+  const lost = d.questions.filter(q=> +q.marks < +q.max);
+  if(!lost.length) text('No marks were lost.', 28);
+  lost.forEach(q=>{
+    room(200); y += 10;
+    text(`Q${q.q}: ${q.marks} / ${q.max} (${Math.round((q.max - q.marks)*100)/100} lost)`, 28, 700, '#c11616');
+    ASG_FIELDS.slice(1).forEach(f=>{ if(q[f[0]]) { room(75); text(f[1], 20, 700, '#6b7280'); text(q[f[0]], 24); y += 6; } });
+    if(!ASG_FIELDS.slice(1).some(f=> q[f[0]])) text(q.comment || '', 24);
+    rule();
+  });
+  pages.forEach((c, i)=>{ const f = c.getContext('2d'); f.fillStyle = '#6b7280'; f.font = '20px system-ui,sans-serif'; f.fillText('Atomic Minds', ASG_M, ASG_H - 40); f.textAlign = 'right'; f.fillText(`Page ${i+1} of ${pages.length}`, ASG_W - ASG_M, ASG_H - 40); });
+  return pages;
+}
+function asgPdf(jpegs){
+  const enc = new TextEncoder(), parts = [], at = [];
+  let size = 0;
+  const put = x=>{ const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); size += b.length; };
+  const obj = (n, body, stream)=>{ at[n] = size; put(`${n} 0 obj\n${body}\n`); if(stream){ put('stream\n'); put(stream); put('\nendstream\n'); } put('endobj\n'); };
+  put('%PDF-1.4\n');
+  obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+  obj(2, `<</Type/Pages/Count ${jpegs.length}/Kids[${jpegs.map((_,i)=> `${3+i*3} 0 R`).join(' ')}]>>`);
+  jpegs.forEach((url, i)=>{
+    const n = 3 + i*3, img = Uint8Array.from(atob(url.split(',')[1]), c=> c.charCodeAt(0)), cmd = 'q 595 0 0 842 0 0 cm /I Do Q';
+    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n+2} 0 R>>>>/Contents ${n+1} 0 R>>`);
+    obj(n+1, `<</Length ${cmd.length}>>`, cmd);
+    obj(n+2, `<</Type/XObject/Subtype/Image/Width ${ASG_W}/Height ${ASG_H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${img.length}>>`, img);
+  });
+  const xref = size;
+  put(`xref\n0 ${at.length}\n0000000000 65535 f \n${at.slice(1).map(o=> String(o).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<</Size ${at.length}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(parts, { type:'application/pdf' });
+}
+async function asgPreviewPdf(box, a, sub, student){
+  const m = $('.asg-mark', box).value, q = box.aiQuestions || [];
+  if(!box.asg) return toast('Wait for the copy to load');
+  if(m === '' || +m < 0 || +m > a.totalMarks) return toast('Enter the marks first');
+  if(!q.length) return toast('Run AI check first');
+  const sum = Math.round(q.reduce((n,x)=> n + (+x.marks || 0), 0)*100)/100;
+  if(sum !== +m) return toast(`Question marks add to ${sum}, not ${m}`);
+  await Promise.all([document.fonts.load('600 46px Caveat'), document.fonts.load('700 46px Caveat')]).catch(()=>{});
+  const logo = new Image(); logo.src = 'assets/img/logo.png';
+  await logo.decode().catch(()=>{});
+  const sec = asgStamp(sub);
+  const jpegs = asgReportPages({ title:a.title, subject:a.subject, student, date: sec ? new Date(sec*1000).toLocaleDateString('en-IN') : '', marks:+m, total:a.totalMarks,
+    questions:q, ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
+  const url = URL.createObjectURL(asgPdf(jpegs));
+  const view = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+    <a class="btn-sm btn-ghost" download="${esc(a.title + '_' + student)}.pdf" href="${url}">Download PDF</a>${jpegs.map(j=> `<img src="${j}" style="width:100%;margin-top:8px">`).join('')}</div></div>`);
+  document.body.appendChild(view);
+  $('.sheet-close', view).addEventListener('click', ()=>{ view.remove(); URL.revokeObjectURL(url); });
 }
