@@ -1031,6 +1031,17 @@ function batchFilterOptions(items, selectedId){
   return '<option value="">All Batches</option>' + list.map(b=> `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
 }
 
+/* Moves a card's .item-actions behind a ⋮ button; the menu clicks the original (hidden) buttons. */
+function collapseCardActions(card){
+  const bar = $('.item-actions', card), acts = $all('button', bar);
+  const more = el('<button class="batch-menu-btn card-more" type="button" aria-label="Actions">⋮</button>');
+  bar.hidden = true;
+  $('.item-top', card).appendChild(more);
+  more.addEventListener('click', ()=> openActionMenu($('.item-title', card).textContent,
+    acts.map((b,i)=> ({ key:String(i), label:b.textContent.trim(), iconHtml:($('svg', b) || {}).outerHTML || '', danger:b.classList.contains('btn-danger') })),
+    k=> acts[+k].click()));
+}
+
 /* Compact centered ⋮ menu (secondary / destructive actions). items: [{key,label,icon|iconHtml,danger}] */
 function openActionMenu(title, items, onSelect){
   const ov = el(`<div class="overlay open" style="align-items:center;z-index:1200"><div class="sheet" style="border-radius:16px;max-width:320px;padding:14px;transform:none">
@@ -1231,7 +1242,7 @@ function renderPublishedContentSection(container, cfg){
 
 function renderAdminClasses(container){
   let sub = 'published', teardown = null; // published | recorded | live
-  const tabs = el(`<div class="tab-filter tab-wrap"><button data-s="published">📋 Published Classes</button><button data-s="recorded">➕ Add Recorded</button><button data-s="live">➕ Add Live Class</button></div>`);
+  const tabs = el(`<div class="tab-filter tab-wrap"><button data-s="published">Published</button><button data-s="recorded">➕ Add Recorded</button><button data-s="live">➕ Add Live Class</button></div>`);
   container.appendChild(tabs);
   const body = el(`<div></div>`);
   container.appendChild(body);
@@ -1354,9 +1365,9 @@ function drawLiveForm(body){
 function renderAdminTests(container){
   let sub = 'published'; // published | create | results
   const tabs = el(`<div class="tab-filter">
-    <button data-s="published">📋 Published Tests</button>
-    <button data-s="create">➕ Create Test</button>
-    <button data-s="results">📊 Results</button>
+    <button data-s="published">Published</button>
+    <button data-s="create">Create</button>
+    <button data-s="results">Results</button>
   </div>`);
   container.appendChild(tabs);
   const body = el(`<div></div>`);
@@ -1417,7 +1428,7 @@ function drawCreateTestSection(container, opts){
   container.appendChild(banner);
   $('#viewPublishedBtn', banner).addEventListener('click', ()=> opts.onGoToPublished && opts.onGoToPublished());
 
-  const tabs = el(`<div class="tab-filter"><button data-s="manual">🛠 Manual builder</button><button data-s="paste">📝 Text generator</button></div>`);
+  const tabs = el(`<div class="tab-filter"><button data-s="manual">Manual builder</button><button data-s="paste">Text generator</button></div>`);
   container.appendChild(tabs);
   const body = el(`<div></div>`);
   container.appendChild(body);
@@ -1609,12 +1620,10 @@ function renderPublishedTestsSection(container, getTests, opts){
    (attempts/results docs don't carry batchId themselves); Student name filters the loaded groups
    client-side once a test is picked — no per-keystroke query. ---------- */
 function drawResultsSection(container, getTests){
-  container.appendChild(el(`<div class="card-title">📊 Results</div>`));
-
   const searchWrap = el(`<div class="search-input-wrap"><span class="si">${icon('search',15)}</span><input type="text" id="rsSearch" placeholder="Search tests by title..."></div>`);
   container.appendChild(searchWrap);
 
-  const selRow = el(`<div class="row2" style="margin-bottom:10px">
+  const selRow = el(`<div class="asg-filters">
     <select id="rsBatch"><option value="">All Batches</option></select>
     <select id="rsSubject"><option value="">All Subjects</option></select>
   </div>`);
@@ -3438,7 +3447,7 @@ function drawTextGenerator(body, onPublished){
 
 function renderAdminNotes(container){
   let sub = 'published', teardown = null; // published | add
-  const tabs = el(`<div class="tab-filter"><button data-s="published">📋 Published Notes</button><button data-s="add">➕ Add Note</button></div>`);
+  const tabs = el(`<div class="tab-filter"><button data-s="published">Published</button><button data-s="add">Add note</button></div>`);
   container.appendChild(tabs);
   const body = el(`<div></div>`);
   container.appendChild(body);
@@ -3810,7 +3819,7 @@ function renderAdminCalendar(container){
     </div>
     <div class="card-title" style="margin:14px 0 8px">All scheduled classes</div>
     <div id="scheduleAdminList"><div class="spinner"></div></div>
-    <div class="card-title" style="margin:14px 0 8px">🔁 Recurring schedules</div>
+    <div class="card-title" style="margin:14px 0 8px">Recurring schedules</div>
     <div id="scheduleRuleList"><div class="spinner"></div></div>
   </div>`));
   loadActiveBatchesInto($('#schBatch', container));
@@ -4000,6 +4009,7 @@ function renderAdminCalendar(container){
           }catch(err){ console.error(err); toast('Delete failed — check your connection.'); }
         }
       }));
+      collapseCardActions(card);
       listBox.appendChild(card);
     });
   }, err=> console.error(err));
@@ -4023,10 +4033,10 @@ function renderAdminCalendar(container){
       const overrides = r.overrides || {};
       const overrideDates = Object.keys(overrides).sort();
       const card = el(`<div class="item-card">
-        <div class="item-top"><div class="item-icon">🔁</div><div class="item-info">
+        <div class="item-top"><div class="item-info">
           <div class="item-title" style="${paused?'opacity:.6':''}">${esc(r.title||'Class')}</div>
           <div class="item-meta">${esc(daysOfWeekLabel(r.daysOfWeek))} · ${esc(r.startTime||'')}–${esc(r.endTime||'')}${r.topic?(' · '+esc(r.topic)):''}</div>
-          <div class="item-meta">${esc(r.startDate||'')} → ${esc(r.endDate||'')}</div>
+          <div class="item-meta">${[r.startDate, r.endDate].map(d=> d ? esc(new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})) : '').join(' – ')}</div>
           <div class="item-badges">
             <span class="badge badge-muted">${esc(r.batchName||'')}</span>
             ${paused?'<span class="badge badge-paid">Paused</span>':'<span class="badge badge-free">Active</span>'}
@@ -4146,6 +4156,8 @@ function renderAdminCalendar(container){
           if(editingRuleId===r.id) resetSchForm();
         }catch(err){ console.error(err); toast('Delete failed — check your connection.'); }
       });
+
+      collapseCardActions(card);
 
       ruleListBox.appendChild(card);
     });

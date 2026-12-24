@@ -274,9 +274,6 @@ mjx-container{color:var(--text) !important}
    Announcements, Results tab, etc.) is unaffected. */
 .pt-filters{margin-bottom:2px}
 .pt-filters .search-input-wrap{margin-bottom:8px}
-.pt-filters .search-input-wrap input{padding:8px 12px 8px 30px;font-size:13px}
-.pt-filters .search-input-wrap .si svg{width:13px;height:13px}
-.pt-filters select{padding:7px 9px;font-size:12.5px}
 .pt-filters .filter-toolbar{margin-bottom:4px}
 /* Part M — Admin -> Tests -> Create Test -> Manual Builder -> "Test details" card only
    (see drawManualBuilder). The Questions card below is untouched, and .field/.row2
@@ -787,3 +784,18 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-help{background:none;border:0;color:inherit;font-size:16px;padding:0 4px}
 .asg-sample{white-space:pre-wrap;word-break:break-word;font-size:12px;padding:10px;border:1px solid var(--border);border-radius:10px;user-select:text}
 .asg-thumbs .asg-grip{touch-action:none;cursor:grab}.asg-thumbs figure.dragging{opacity:.6;outline:2px solid var(--accent)}.asg-subject{margin:8px 0}
+
+/* ===== One search + filter style app-wide (reference: Admin -> Assignments) ===== */
+.search-input-wrap input,.asg-search,select.asg-subject,.asg-filters select,.pt-filters select{
+  width:100%;height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--border);
+  background-color:var(--surface);color:var(--text);font-size:13px;text-overflow:ellipsis}
+.search-input-wrap .si{display:none}
+.search-input-wrap,.pt-filters .search-input-wrap{margin-bottom:8px}
+.asg-filters,.pt-filters .row2{display:flex;gap:6px;margin:0 0 8px !important}
+.asg-filters select,.pt-filters .row2 select{flex:1;min-width:0;margin:0}
+select.asg-subject{display:block;margin:8px 0}
+.asg-search{margin-top:0}
+.filter-toolbar{margin-bottom:8px;min-height:20px}
+.filter-toolbar .btn-sm{width:auto;margin:0;padding:2px 0;border:0;background:none;box-shadow:none;font-size:12px}
+.card-more{margin-left:auto;flex:none;align-self:flex-start}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

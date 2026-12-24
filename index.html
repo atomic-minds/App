@@ -3724,15 +3724,12 @@ function openTestHub(t, ctx){
    ================================================================ */
 function renderTestsTab(container){
   container.appendChild(el(`<div class="search-input-wrap"><span class="si">${icon('search',15)}</span><input type="text" id="stSearch" placeholder="Search tests..."></div>`));
-  const subjectRow = el(`<div class="tab-filter" id="stSubjectRow"></div>`);
-  container.appendChild(subjectRow);
-  const filterRow = el(`<div class="tab-filter">
-    <button data-f="all">All</button>
-    <button data-f="live">${icon('live',13,'ic-k ic-live')}Live</button>
-    <button data-f="regular">${icon('stopwatch',13,'ic-k')}Regular</button>
-    <button data-f="practice">${icon('practice',13,'ic-k')}Practice</button>
+  const selRow = el(`<div class="asg-filters">
+    <select id="stSubject" aria-label="Subject"><option value="">All subjects</option></select>
+    <select id="stType" aria-label="Type"><option value="all">All types</option><option value="live">Live</option><option value="regular">Regular</option><option value="practice">Practice</option></select>
   </div>`);
-  container.appendChild(filterRow);
+  container.appendChild(selRow);
+  const subjectSel = $('#stSubject', selRow), typeSel = $('#stType', selRow);
   const countLbl = el(`<div class="count" style="margin:-4px 0 8px"></div>`);
   container.appendChild(countLbl);
   const listBox = el(`<div><div class="spinner"></div></div>`);
@@ -3741,22 +3738,12 @@ function renderTestsTab(container){
   let currentFilter = 'all';
   let currentSubject = '';   // '' = All Subjects
   let currentSearch = '';
-  $all('button', filterRow).forEach(b=> b.classList.toggle('active', b.dataset.f===currentFilter));
-  filterRow.addEventListener('click', e=>{
-    const b=e.target.closest('button'); if(!b) return;
-    currentFilter = b.dataset.f;
-    $all('button',filterRow).forEach(x=>x.classList.toggle('active', x===b));
-    applyFilter();
-  });
+  typeSel.addEventListener('change', ()=>{ currentFilter = typeSel.value; applyFilter(); });
   $('#stSearch', container).addEventListener('input', ()=>{
     currentSearch = $('#stSearch', container).value;
     applyFilter();
   });
-  subjectRow.addEventListener('click', e=>{
-    const b=e.target.closest('button'); if(!b) return;
-    currentSubject = b.dataset.subj;
-    applyFilter();
-  });
+  subjectSel.addEventListener('change', ()=>{ currentSubject = subjectSel.value; applyFilter(); });
 
   let allTests = [];
   let attemptsByTest = {};   // testId -> [attempt docs] (Live/Regular)
@@ -3804,17 +3791,15 @@ function renderTestsTab(container){
   function clearFilters(){
     currentFilter = 'all'; currentSubject = ''; currentSearch = '';
     $('#stSearch', container).value = '';
-    $all('button', filterRow).forEach(x=> x.classList.toggle('active', x.dataset.f==='all'));
+    typeSel.value = 'all';
     applyFilter();
   }
 
-  function renderSubjectChips(){
-    // Subjects are derived only from `allTests` — the already-authorized, batch-filtered
-    // set delivered by listenContentByBatchIds() above — so this is a UI filter over data
-    // the student can already see, never a way to discover or reach unauthorized tests.
-    const subjects = uniqueSubjects(allTests);
-    subjectRow.innerHTML = `<button data-subj="" class="${currentSubject===''?'active':''}">All</button>` +
-      subjects.map(s=>`<button data-subj="${esc(s.key)}" class="${currentSubject===s.key?'active':''}">${esc(s.label)}</button>`).join('');
+  function renderSubjectOptions(){
+    // UI filter over the already-authorized `allTests` only.
+    subjectSel.innerHTML = '<option value="">All subjects</option>' +
+      uniqueSubjects(allTests).map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
+    subjectSel.value = currentSubject;
   }
 
   function applyFilter(){
@@ -3822,7 +3807,7 @@ function renderTestsTab(container){
     if(currentSubject) filtered = filtered.filter(t=> normalizeSubjectKey(t.subject)===currentSubject);
     const q = currentSearch.trim().toLowerCase();
     if(q) filtered = filtered.filter(t=> (t.title||'').toLowerCase().includes(q));
-    renderSubjectChips();
+    renderSubjectOptions();
     countLbl.textContent = allTests.length ? (filtered.length + ' of ' + allTests.length + ' test' + (allTests.length===1?'':'s')) : '';
     renderTestList(listBox, filtered, ctx, { totalCount: allTests.length, onClearFilters: clearFilters });
   }
