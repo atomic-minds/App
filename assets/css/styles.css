@@ -728,9 +728,9 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-search,.asg-filters select{width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:inherit;font-size:13px}
 .asg-filters{display:flex;gap:6px;margin:8px 0}
 .asg-filters select{flex:1;min-width:0}
-.asg-bulk{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
-.asg-bulk .asg-check{margin:0}
-.asg-tick{width:18px;height:18px;flex:none;accent-color:var(--accent-bright)}
+
+
+
 .asg-actions,.asg-down{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .asg-tools{position:sticky;top:-8px;z-index:3;background:var(--bg);padding-top:4px}
 .asg-tools .tab-filter{flex-wrap:wrap}
@@ -779,7 +779,6 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-new .card-title{font-size:15px}.asg-new .field{margin:0 0 8px}.asg-new label{font-size:12px}
 .asg-new input,.asg-new select,.asg-new textarea{padding:8px 10px;font-size:13px;border-radius:10px}
 .asg-new textarea{min-height:110px;height:110px}.asg-new .asg-pick{padding:10px;margin:8px 0}.asg-new .asg-pick b{font-size:13px}
-.asg-page[data-tool="under"]{touch-action:none}
 .asg-page svg path{stroke-width:3.5}.asg-page svg path.lead{stroke-width:2}
 .asg-box.asg-end{width:28px;height:28px;margin:-14px;border:8px solid transparent;border-radius:50%;background:#16a34a padding-box;z-index:3}
 .asg-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.asg-thumbs figure{margin:0;width:92px;display:grid;grid-template-columns:1fr 1fr;gap:4px;text-align:center;font-size:12px}
@@ -787,3 +786,4 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-thumbs button{background:var(--surface);color:inherit;border:1px solid var(--border);border-radius:8px;min-height:32px}
 .asg-help{background:none;border:0;color:inherit;font-size:16px;padding:0 4px}
 .asg-sample{white-space:pre-wrap;word-break:break-word;font-size:12px;padding:10px;border:1px solid var(--border);border-radius:10px;user-select:text}
+.asg-thumbs .asg-grip{touch-action:none;cursor:grab}.asg-thumbs figure.dragging{opacity:.6;outline:2px solid var(--accent)}.asg-subject{margin:8px 0}

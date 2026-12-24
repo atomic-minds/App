@@ -58,15 +58,22 @@ function asgLeft(ms){
 }
 
 function renderAssignmentsTab(container){
-  const root = el(`<div><div class="tab-filter"><button data-m="timed" class="active">Tests</button><button data-m="practice">Practice</button></div><div class="asg-list"><div class="spinner"></div></div></div>`);
+  const root = el(`<div><div class="tab-filter"><button data-m="timed" class="active">Tests</button><button data-m="practice">Practice</button></div><input class="asg-search" type="search" placeholder="Search title"><select class="asg-subject"><option value="">All subjects</option></select><div class="asg-list"><div class="spinner"></div></div></div>`);
   container.appendChild(root);
+  const search = $('.asg-search', root), subject = $('.asg-subject', root);
+  search.addEventListener('input', ()=> paint());
+  subject.addEventListener('change', ()=> paint());
   const list = $('.asg-list', root), uid = firebase.auth().currentUser.uid;
   let mode = 'timed', items = null, subs = null;
   function paint(){
     if(!items || !subs) return;
-    const rows = items.filter(a=> a.active !== false && a.mode === mode)
+    const picked = subject.value, subjects = [...new Set(items.filter(a=> a.active !== false && a.subject).map(a=> a.subject))].sort();
+    subject.innerHTML = '<option value="">All subjects</option>' + subjects.map(x=> `<option>${esc(x)}</option>`).join('');
+    subject.value = subjects.includes(picked) ? picked : '';
+    const q = search.value.trim().toLowerCase();
+    const rows = items.filter(a=> a.active !== false && a.mode === mode && (!subject.value || a.subject === subject.value) && a.title.toLowerCase().includes(q))
       .sort((a,b)=> (b.createdAt?b.createdAt.seconds:0) - (a.createdAt?a.createdAt.seconds:0));
-    list.innerHTML = rows.length ? '' : '<div class="card">No assignments yet.</div>';
+    list.innerHTML = rows.length ? '' : `<div class="card">${q || subject.value ? 'Nothing matches.' : 'No assignments yet.'}</div>`;
     rows.forEach(a=>{
       const s = subs[a.id], done = s && s.status !== 'writing';
       const ends = asgEnds(a, s), over = !done && ends && Date.now() > ends.upload;
@@ -74,7 +81,7 @@ function renderAssignmentsTab(container){
         : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : s.stage === 'checking' ? '<span class="badge badge-paid">Under Evaluation</span>' : s.linesDone || s.sirLines ? '<span class="badge badge-free">Submitted</span>' : '<span class="badge badge-paid">Draw lines</span>';
       const label = done ? 'View' : over ? '' : s ? 'Continue' : 'Start';
       const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(a.title)}</div>
-        <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.mode==='timed' ? `<span>${a.writeMinutes} min</span>` : ''}${state}</div></div>
+        <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.writeMinutes ? `<span>${a.writeMinutes} min</span>` : ''}${state}</div></div>
         ${label ? `<button class="btn-sm ${done?'btn-ghost':'asg-go'}">${label}</button>` : ''}</div>`);
       const b = $('button', card);
       if(b) b.addEventListener('click', ()=> done ? openCopy(a, s, uid + '_' + a.id) : openAssignment(a, s, uid));
@@ -166,7 +173,7 @@ const asgStamp = sub=> (sub.submittedAt && sub.submittedAt.seconds) || 0;
 const asgDraftFor = (sub, d)=> d && d.stamp === asgStamp(sub) ? d : null;
 function asgSaveDraft(box, sub, key){
   const x = box.asg;
-  return asgDraftRef(key).set({ stamp:asgStamp(sub), lines:x.lines, ink:x.ink, marks:$('.asg-mark', box).value, comment:$('.asg-comment', box).value, questions:box.aiQuestions || [] });
+  return asgDraftRef(key).set({ stamp:asgStamp(sub), lines:x.lines, ink:x.ink, marks:$('.asg-mark', box).value, comment:$('.asg-comment', box).value, questions:box.aiQuestions || [], overall:box.aiOverall || '', overallEdited:!!box.overallEdited });
 }
 
 // a submitted copy: the student views it; with admin=true the teacher also marks and publishes
@@ -198,6 +205,7 @@ function openCopy(a, sub, key, admin, done){
     if(d){
       sub = Object.assign({}, sub, { lines:d.lines, ink:d.ink });
       $('.asg-mark', box).value = d.marks; $('.asg-comment', box).value = d.comment; box.aiQuestions = d.questions || [];
+      box.aiOverall = d.overall || ''; box.overallEdited = !!d.overallEdited;
       asgShowReport(box, a);
       if(sub.status !== 'published') toast('Draft restored');
     }
@@ -514,6 +522,10 @@ function asgShowReport(box, a){
   const out = $('.asg-aiout', box), list = box.aiQuestions || [];
   out.innerHTML = '';
   if(!list.length) return;
+  const over = el('<div class="field"><label>Overall observation (on page 1)</label><textarea rows="3" data-f="overall"></textarea></div>'), ot = $('textarea', over);
+  ot.value = box.aiOverall || '';
+  ot.addEventListener('input', ()=>{ box.aiOverall = ot.value; box.overallEdited = true; });
+  out.appendChild(over);
   list.forEach(q=>{
     const card = el(`<details class="asg-q"><summary><b></b>${q.unclear ? ' <span class="badge badge-paid">Check this</span>' : ''}</summary><div class="field"><label>Marks out of ${esc(q.max)}</label><input type="number" step="0.5" min="0"></div>${ASG_FIELDS.map(f=>`<div class="field"><label>${f[1]}</label><textarea rows="2" data-f="${f[0]}"></textarea></div>`).join('')}</details>`);
     const head = ()=>{ $('b', card).textContent = `Q${q.q}: ${q.marks}/${q.max}`; };
@@ -557,7 +569,10 @@ function asgAiPanel(box, a, key){
       const placed = box.asg.addAi(r.marks || []);
       const total = Math.min(a.totalMarks, r.questions.reduce((n,q)=> n + (+q.marks || 0), 0));
       box.aiQuestions = asgMergeReport(box.aiQuestions || [], r.questions || []);
+      if(!box.overallEdited) box.aiOverall = r.overall || '';
       asgShowReport(box, a);
+      const use = $('.btn-success', out);
+      if(use && !$('.asg-mark', box).value) use.click();
       out.insertAdjacentHTML('afterbegin', (r.hasScheme ? '' : '<div class="asg-err">No marking scheme: check these marks extra carefully.</div>') + `<p>${placed} marks placed on the pages. Check each one.</p>`);
     }catch(e){ console.error(e); out.innerHTML = `<div class="asg-err">AI check failed: ${esc(e.message)}</div>`; }
     btn.disabled = false; btn.textContent = 'AI check';
@@ -575,9 +590,8 @@ async function asgImage(file){
 }
 async function asgPhotoPage(file){
   const img = await asgImage(file), c = document.createElement('canvas'), g = c.getContext('2d');
-  c.width = ASG_W; c.height = ASG_H; g.fillStyle = '#fff'; g.fillRect(0, 0, ASG_W, ASG_H);
-  const k = Math.min(ASG_W/img.width, ASG_H/img.height);
-  g.drawImage(img, (ASG_W - img.width*k)/2, 0, img.width*k, img.height*k);
+  c.width = ASG_W; c.height = Math.round(ASG_W*img.height/img.width); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.82);
 }
 function asgPicker(box, pick){
@@ -587,9 +601,23 @@ function asgPicker(box, pick){
     note.textContent = pdf ? pdf.name : pages.length ? `${pages.length} page(s). Tap to add more` : 'One PDF, or photos (up to 10 MB)';
     host.innerHTML = '';
     pages.forEach((u,i)=>{
-      const t = el(`<figure><img src="${u}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button">↑</button><button type="button">✕</button></figure>`);
-      const [up, del] = $all('button', t); up.disabled = !i;
-      up.addEventListener('click', ()=>{ pages.splice(i-1, 0, pages.splice(i, 1)[0]); paint(); });
+      const t = el(`<figure><img src="${u}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button" class="asg-grip" aria-label="Drag to reorder">⠿</button><button type="button" aria-label="Remove">✕</button></figure>`);
+      const [grip, del] = $all('button', t);
+      grip.addEventListener('pointerdown', e=>{
+        e.preventDefault(); grip.setPointerCapture(e.pointerId); t.classList.add('dragging');
+        // the dragged figure stays put in the DOM (moving it would drop the touch); its neighbours move past it
+        grip.onpointermove = m=>{
+          const over = document.elementFromPoint(m.clientX, m.clientY), f = over && over.closest('figure');
+          if(!f || f === t || f.parentNode !== host) return;
+          const all = Array.from(host.children), from = all.indexOf(t), to = all.indexOf(f);
+          if(to > from) all.slice(from+1, to+1).forEach(n=> host.insertBefore(n, t));
+          else all.slice(to, from).reverse().forEach(n=> host.insertBefore(n, t.nextSibling));
+        };
+        grip.onpointerup = grip.onpointercancel = ()=>{
+          grip.onpointermove = null;
+          pages = Array.from(host.children, n=> $('img', n).getAttribute('src')); paint();
+        };
+      });
       del.addEventListener('click', ()=>{ pages.splice(i, 1); paint(); });
       host.appendChild(t);
     });
@@ -731,6 +759,8 @@ function asgReportPages(d){
     g.beginPath(); g.rect(c.x, c.y, c.w, c.h); g.clip();
     g.drawImage(s.img, 0, 0, 1000, s.H); asgDrawMarks(g, marks); g.restore();
   });
+  // no lost-marks page at full marks
+  if(+d.marks < +d.total || d.questions.some(q=> +q.marks < +q.max)){
   page();
   box(ASG_M, y, W, 66, P); say('Where Marks Were Lost & How to Improve', ASG_M+24, y+43, 28, 700, '#fff'); y += 86;
   const items = d.questions.filter(q=> +q.marks < +q.max).map(q=>{
@@ -740,7 +770,7 @@ function asgReportPages(d){
     return { q, parts, h:parts.reduce((n,p)=> n + 28 + p[1].length*32.2 + 8, 30) };
   });
   const gap = Math.max(16, Math.min(60, (END - y - items.reduce((n,x)=> n+x.h, 0))/(items.length + 1)));
-  if(!items.length) say(d.questions.length ? 'No marks were lost.' : 'No question-wise feedback was added.', ASG_M, y+40, 26);
+  if(!items.length) say('No question-wise feedback was added.', ASG_M, y+30, 26);
   items.forEach(it=>{
     if(y + it.h > END) page();
     box(ASG_M, y, 230, it.h, LAV); box(ASG_M, y+it.h, W, 2, '#d8d0f0');
@@ -749,8 +779,15 @@ function asgReportPages(d){
     it.parts.forEach(p=>{ say(p[0], ASG_M+260, ty+22, 20, 700, P); ty += 28; ty += lines(p[1], ASG_M+260, ty, 23) + 8; });
     y += it.h + gap;
   });
+  }
   pages.forEach((c, i)=>{ g = c.getContext('2d'); box(ASG_M, ASG_H-72, W, 2, P); say('Atomic Minds', ASG_M, ASG_H-36, 21, 700, P); say(`Page ${i+1} of ${pages.length}`, ASG_W-ASG_M, ASG_H-36, 21, 400, P, 'right'); });
   return pages;
+}
+// width and height from the JPEG's frame header
+function asgJpegSize(b){
+  for(let i=2; i<b.length; i += 2 + (b[i+2]<<8 | b[i+3]))
+    if(b[i+1] >= 0xC0 && b[i+1] <= 0xC2) return [b[i+7]<<8 | b[i+8], b[i+5]<<8 | b[i+6]];
+  return [ASG_W, ASG_H];
 }
 function asgPdf(jpegs){
   const enc = new TextEncoder(), parts = [], at = [];
@@ -761,10 +798,11 @@ function asgPdf(jpegs){
   obj(1, '<</Type/Catalog/Pages 2 0 R>>');
   obj(2, `<</Type/Pages/Count ${jpegs.length}/Kids[${jpegs.map((_,i)=> `${3+i*3} 0 R`).join(' ')}]>>`);
   jpegs.forEach((url, i)=>{
-    const n = 3 + i*3, img = Uint8Array.from(atob(url.split(',')[1]), c=> c.charCodeAt(0)), cmd = 'q 595 0 0 842 0 0 cm /I Do Q';
-    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n+2} 0 R>>>>/Contents ${n+1} 0 R>>`);
+    const n = 3 + i*3, img = Uint8Array.from(atob(url.split(',')[1]), c=> c.charCodeAt(0));
+    const [w, h] = asgJpegSize(img), ph = Math.round(595*h/w), cmd = `q 595 0 0 ${ph} 0 0 cm /I Do Q`;
+    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 ${ph}]/Resources<</XObject<</I ${n+2} 0 R>>>>/Contents ${n+1} 0 R>>`);
     obj(n+1, `<</Length ${cmd.length}>>`, cmd);
-    obj(n+2, `<</Type/XObject/Subtype/Image/Width ${ASG_W}/Height ${ASG_H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${img.length}>>`, img);
+    obj(n+2, `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${img.length}>>`, img);
   });
   const xref = size;
   put(`xref\n0 ${at.length}\n0000000000 65535 f \n${at.slice(1).map(o=> String(o).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<</Size ${at.length}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`);
@@ -814,7 +852,7 @@ async function asgPreviewPdf(box, a, sub, student, publish){
   await logo.decode().catch(()=>{});
   const sec = asgStamp(sub);
   const jpegs = asgReportPages({ title:a.title, subject:a.subject, student, date: sec ? new Date(sec*1000).toLocaleDateString('en-IN') : '', marks:+m, total:a.totalMarks,
-    questions:q, observation:asgObservation($('.asg-comment', box).value.trim(), q), ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
+    questions:q, observation:box.aiOverall || asgObservation($('.asg-comment', box).value.trim(), q), ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
   const url = URL.createObjectURL(asgPdf(jpegs));
   const view = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
     <div class="asg-actions"><a class="btn-sm btn-ghost" download="${esc(a.title + '_' + student)}.pdf" href="${url}">Download</a><button class="btn btn-primary">Approve &amp; publish</button></div>${jpegs.map(j=> `<img src="${j}" style="width:100%;margin-top:8px">`).join('')}</div></div>`);

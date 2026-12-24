@@ -4176,6 +4176,13 @@ function renderAsgCreate(container){
   db.collection('batches').get().then(s=> s.forEach(d=>
     $('#aBatch', root).appendChild(el(`<option value="${esc(d.id)}">${esc(d.data().name)}</option>`))));
   $('#aPrev', root).addEventListener('click', ()=>{ const n = $('#aView', root); n.innerHTML = asgPaperHtml(v('aPaper')); asgMath(n); });
+  // question count follows the highest question number until the teacher types one
+  const count = $('#aCount', root);
+  count.addEventListener('input', ()=>{ count.dataset.own = count.value; });
+  $('#aQuestions', root).addEventListener('input', e=>{
+    const nums = Array.from(e.target.value.matchAll(/^\s*(\d+)[.)]\s/gm), m=> +m[1]);
+    if(!count.dataset.own) count.value = nums.length ? Math.max(...nums) : '';
+  });
   $('.asg-help', root).addEventListener('click', e=>{ e.preventDefault(); asgFormatHelp(); });
   $('#aKey', root).addEventListener('change', e=>{ $('#aKey + b + span', root).textContent = Array.from(e.target.files).map(f=> f.name).join(', '); });
   $('#aFiles', root).addEventListener('change', e=>{ $('#aFiles + b + span', root).textContent = Array.from(e.target.files).map(f=>f.name).join(', '); });
