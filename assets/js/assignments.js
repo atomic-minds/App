@@ -58,7 +58,7 @@ function asgLeft(ms){
 }
 
 function renderAssignmentsTab(container){
-  const root = el(`<div><div class="tab-filter"><button data-m="timed" class="active">Timed</button><button data-m="practice">Practice</button></div><div class="asg-list"><div class="spinner"></div></div></div>`);
+  const root = el(`<div><div class="tab-filter"><button data-m="timed" class="active">Tests</button><button data-m="practice">Practice</button></div><div class="asg-list"><div class="spinner"></div></div></div>`);
   container.appendChild(root);
   const list = $('.asg-list', root), uid = firebase.auth().currentUser.uid;
   let mode = 'timed', items = null, subs = null;
@@ -71,7 +71,7 @@ function renderAssignmentsTab(container){
       const s = subs[a.id], done = s && s.status !== 'writing';
       const ends = asgEnds(a, s), over = !done && ends && Date.now() > ends.upload;
       const state = !done ? (over ? '<span class="badge badge-live">Time over</span>' : '')
-        : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : s.linesDone || s.sirLines ? '<span class="badge badge-free">Submitted</span>' : '<span class="badge badge-paid">Draw lines</span>';
+        : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : s.stage === 'checking' ? '<span class="badge badge-paid">Under Evaluation</span>' : s.linesDone || s.sirLines ? '<span class="badge badge-free">Submitted</span>' : '<span class="badge badge-paid">Draw lines</span>';
       const label = done ? 'View' : over ? '' : s ? 'Continue' : 'Start';
       const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(a.title)}</div>
         <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.mode==='timed' ? `<span>${a.writeMinutes} min</span>` : ''}${state}</div></div>
@@ -82,7 +82,7 @@ function renderAssignmentsTab(container){
     });
   }
   $('.tab-filter', root).addEventListener('click', e=>{
-    const b = e.target.closest('button'); if(!b || !b.dataset.k) return;
+    const b = e.target.closest('button'); if(!b || !b.dataset.m) return;
     mode = b.dataset.m; $all('.tab-filter button', root).forEach(x=> x.classList.toggle('active', x===b)); paint();
   });
   const fail = err=>{ console.error(err); list.innerHTML = '<div class="card">Couldn’t load assignments.</div>'; };
@@ -123,6 +123,7 @@ async function openAssignment(a, sub, uid){
       $('span', bar).textContent = writing ? 'Writing time left' : now < ends.upload ? 'Stop writing. Upload now' : 'Time is over';
       $('b', bar).textContent = asgLeft((writing ? ends.write : ends.upload) - now);
       bar.classList.toggle('late', !writing || ends.write - now <= 5*60000);
+      const paperBox = $('.asg-paper', box); if(paperBox) paperBox.hidden = !writing;
       if(now >= ends.upload){ clearInterval(timer); if(!busy) $('.asg-body', box).innerHTML = '<div class="card">Time is over. Answers can’t be submitted now.</div>'; }
     }
     if(ends){ timer = setInterval(tick, 1000); tick(); }
@@ -202,7 +203,7 @@ function openCopy(a, sub, key, admin, done){
   }).catch(e=>{ console.error(e); toast('Draft not loaded'); return false; });
   if(save) save.addEventListener('click', ()=>{
     save.disabled = true;
-    asgSaveDraft(box, sub, key).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
+    asgSaveDraft(box, sub, key).then(()=> sub.status === 'submitted' && db.collection('submissions').doc(key).update({ stage:'checking' })).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
   });
   Promise.all([asgCall({ action:'getcopy', key }), draft]).then(([o, ok])=>{
     holder.textContent = '';
@@ -256,7 +257,7 @@ function asgTextBox(k){
   return { rows, lh, fs, w, h:Math.max(k.h || 0, rows.length*lh + 10), x:k.w ? k.pts[0] : Math.max(5, Math.min(k.pts[0], right - w)), y:k.pts[1] };
 }
 // selection frame of a mark: text boxes can be resized, tick / cross / circle only moved
-const asgFrame = k=>{ if(k.s === undefined) return { x:k.pts[0]-55, y:k.pts[1]-55, w:110, h:110 }; const b = asgTextBox(k); return { x:b.x, y:b.y - b.fs, w:b.w, h:b.h }; };
+const asgFrame = k=>{ if(k.t === 'pen'){ const xs = k.pts.filter((v,i)=> !(i%2)), ys = k.pts.filter((v,i)=> i%2), x = Math.min(...xs), y = Math.min(...ys); return { x:x-15, y:y-15, w:Math.max(...xs)-x+30, h:Math.max(...ys)-y+30 }; } if(k.s === undefined) return { x:k.pts[0]-55, y:k.pts[1]-55, w:110, h:110 }; const b = asgTextBox(k); return { x:b.x, y:b.y - b.fs, w:b.w, h:b.h }; };
 const asgOnText = (k, x, y)=>{ const f = asgFrame(k); return x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h; };
 function asgAutoFit(k){
   const h = asgFrame(k).h;
@@ -296,10 +297,12 @@ function asgAnnotate(box, a, sub, key, admin){
         const [x,y] = pos(e), dx = x - from[0], dy = y - from[1], tap = Math.abs(dx) < 15 && Math.abs(dy) < 15;
         if(tool === 'lines' && editLines && Math.abs(dx) > 200 && Math.abs(dy) < 80) state.lines.push({ p, y:from[1]/H });
         else if(tap && tool === 'text'){
-          sel = state.ink.filter(k=> k.p === p && k.t !== 'pen' && asgOnText(k, x, y)).pop() || null;
+          const under = state.ink.filter(k=> k.p === p && asgOnText(k, x, y));
+          sel = under.filter(k=> k.t !== 'pen').pop() || under.pop() || null;
           const t = $('input.asg-search', tools).value.trim();
           if(!sel){ if(!t) return toast('Tap a mark, or type a remark first'); sel = { p, t:'text', pts:[x,y], s:t }; state.ink.push(sel); $('input.asg-search', tools).value = ''; }
         }
+        else if(tool === 'under' && Math.abs(dx) > 30) state.ink.push({ p, t:'pen', pts:[from[0], from[1], x, from[1]] });
         else if(tap && ASG_STAMPS[tool]) state.ink.push({ p, t:tool, pts:[x,y] });
         from = stroke = null; paint();
       });
@@ -347,7 +350,8 @@ function asgAnnotate(box, a, sub, key, admin){
           const dx = Math.round((m.clientX-sx)*unit), dy = Math.round((m.clientY-sy)*unit);
           if(!dx && !dy) return;
           delete k.ai;
-          if(!d){ k.pts[0] = Math.max(0, Math.min(vbW - f.w, (k.s === undefined ? pts[0] : f.x) + dx)); k.pts[1] = Math.max(0, Math.min(pg.H, pts[1] + dy)); }
+          if(!d && k.t === 'pen') k.pts = pts.map((v,i)=> v + (i%2 ? dy : dx));
+          else if(!d){ k.pts[0] = Math.max(0, Math.min(vbW - f.w, (k.s === undefined ? pts[0] : f.x) + dx)); k.pts[1] = Math.max(0, Math.min(pg.H, pts[1] + dy)); }
           else {
             let x = f.x, y = f.y, w = f.w, h = f.h;
             if(d.includes('e')) w = f.w + dx;
@@ -421,7 +425,7 @@ function asgAnnotate(box, a, sub, key, admin){
       }
     }
     if(admin){
-      tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['erase','Eraser'],['undo','Undo']]
+      tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['under','Underline'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['erase','Eraser'],['undo','Undo']]
         .map(t=>`<button data-k="${t[0]}" class="${t[0]===tool?'active':''}">${t[1]}</button>`).join('') + '</div><input class="asg-search" placeholder="Remark or marks, then tap the page"><div class="asg-sel"></div>';
       tools.addEventListener('click', e=>{
         const b = e.target.closest('button'); if(!b || !b.dataset.k) return;
@@ -595,7 +599,12 @@ function asgReportPages(d){
   if(d.logo){ const w = Math.min(320, 110*d.logo.width/d.logo.height); g.drawImage(d.logo, ASG_M, y, w, w*d.logo.height/d.logo.width); y += 130; }
   text('Atomic Minds · Evaluated Answer Script', 40, 700, '#4c1d95'); rule('#7f77dd');
   text(`Student: ${d.student}\nAssignment: ${d.title}${d.subject ? '\nSubject: ' + d.subject : ''}${d.date ? '\nSubmitted: ' + d.date : ''}`, 26);
-  y += 20; text(`Marks: ${d.marks} / ${d.total}   (${Math.round(d.marks/d.total*1000)/10}%)`, 52, 700, '#c11616'); y += 20;
+  { const cx = ASG_W - ASG_M - 150, cy = y + 90;
+    g.save(); g.strokeStyle = g.fillStyle = '#c11616'; g.lineWidth = 6; g.textAlign = 'center';
+    g.beginPath(); g.ellipse(cx, cy, 130, 118, -0.15, 0, Math.PI*2); g.stroke(); g.fillRect(cx - 65, cy - 3, 130, 6);
+    font(76, 700); g.fillText(d.marks, cx, cy - 20); g.fillText(d.total, cx, cy + 80);
+    font(30, 700); g.fillText(`${Math.round(d.marks/d.total*1000)/10}%`, cx, cy + 165); g.restore(); }
+  y += 310;
   const row = (q, m, remark, bold)=>{
     font(23); const n = asgRows(g, remark, W - 330).length;
     room(n*32 + 30);
@@ -605,6 +614,8 @@ function asgReportPages(d){
   if(d.questions.length) row('Question', 'Marks', 'Examiner remark', true);
   else if(d.comment) text('Examiner remark\n' + d.comment, 26);
   d.questions.forEach(q=> row('Q' + q.q, `${q.marks} / ${q.max}`, q.comment || ''));
+  room(130); y += 60; g.fillStyle = '#374151'; g.fillRect(ASG_W - ASG_M - 320, y, 320, 2); y += 8;
+  text('Ayan Sir\nExaminer, Atomic Minds', 24, 700, '', ASG_W - ASG_M - 320, 320);
   // 2. the student's pages with the marking
   d.sheets.forEach((s, i)=>{
     page();
@@ -648,13 +659,18 @@ function asgPdf(jpegs){
 }
 const asgBase64 = blob=> new Promise((ok, no)=>{ const f = new FileReader(); f.onload = ()=> ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(blob); });
 async function asgReportLinks(card, key, a){
-  const host = el('<div class="asg-actions"><span>Loading evaluated PDF…</span></div>');
+  const host = el('<div><div class="asg-actions"></div><div class="asg-files">Loading evaluated PDF…</div></div>');
   card.after(host);
+  const pages = host.lastChild;
   try{
-    const bin = atob((await asgCall({ action:'getreport', key })).data);
-    const url = URL.createObjectURL(new Blob([Uint8Array.from(bin, c=> c.charCodeAt(0))], { type:'application/pdf' }));
-    host.innerHTML = `<a class="btn-sm btn-ghost" target="_blank" href="${url}">View evaluated PDF</a><a class="btn btn-primary" download="${esc(a.title)}_evaluated.pdf" href="${url}">Download</a>`;
-  }catch(e){ console.error(e); host.textContent = 'Couldn’t load the evaluated PDF. Close and try again.'; }
+    const data = (await asgCall({ action:'getreport', key })).data;
+    if(a.allowPdfDownload){
+      const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), c=> c.charCodeAt(0))], { type:'application/pdf' }));
+      host.firstChild.innerHTML = `<a class="btn btn-primary" download="${esc(a.title)}_evaluated.pdf" href="${url}">Download</a>`;
+    }
+    pages.textContent = '';
+    await asgShowFiles(pages, [{ type:'application/pdf', data }]);
+  }catch(e){ console.error(e); pages.textContent = 'Couldn’t load the evaluated PDF. Close and try again.'; }
 }
 async function asgPreviewPdf(box, a, sub, student, publish){
   const m = $('.asg-mark', box).value, q = box.aiQuestions || [];

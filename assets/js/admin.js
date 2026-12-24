@@ -4160,7 +4160,7 @@ function renderAsgCreate(container){
     <div class="field"><label>Title</label><input id="aTitle"></div>
     <div class="field"><label>Subject</label><input id="aSubject"></div>
     <div class="field half"><label>Batch</label><select id="aBatch"><option value="${GENERAL_BATCH_ID}">Free Demo</option></select></div>
-    <div class="field half"><label>Type</label><select id="aMode"><option value="timed">Timed</option><option value="practice">Practice</option></select></div>
+    <div class="field half"><label>Type</label><select id="aMode"><option value="timed">Test</option><option value="practice">Practice</option></select></div>
     <div class="field half"><label>Writing minutes</label><input id="aWrite" type="number" value="45"></div>
     <div class="field half"><label>Upload minutes</label><input id="aUpload" type="number" value="10"></div>
     <div class="field half"><label>Total marks</label><input id="aMarks" type="number" value="20"></div>

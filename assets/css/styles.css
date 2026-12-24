@@ -779,3 +779,4 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-new .card-title{font-size:15px}.asg-new .field{margin:0 0 8px}.asg-new label{font-size:12px}
 .asg-new input,.asg-new select,.asg-new textarea{padding:8px 10px;font-size:13px;border-radius:10px}
 .asg-new textarea{min-height:110px;height:110px}.asg-new .asg-pick{padding:10px;margin:8px 0}.asg-new .asg-pick b{font-size:13px}
+.asg-page[data-tool="under"]{touch-action:none}
