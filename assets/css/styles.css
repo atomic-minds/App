@@ -780,3 +780,5 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-new input,.asg-new select,.asg-new textarea{padding:8px 10px;font-size:13px;border-radius:10px}
 .asg-new textarea{min-height:110px;height:110px}.asg-new .asg-pick{padding:10px;margin:8px 0}.asg-new .asg-pick b{font-size:13px}
 .asg-page[data-tool="under"]{touch-action:none}
+.asg-page svg path{stroke-width:3.5}.asg-page svg path.lead{stroke-width:2}
+.asg-box.asg-end{width:28px;height:28px;margin:-14px;border:8px solid transparent;border-radius:50%;background:#16a34a padding-box;z-index:3}

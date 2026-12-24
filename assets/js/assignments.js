@@ -258,6 +258,7 @@ function asgTextBox(k){
 }
 // selection frame of a mark: text boxes can be resized, tick / cross / circle only moved
 const asgFrame = k=>{ if(k.t === 'pen'){ const xs = k.pts.filter((v,i)=> !(i%2)), ys = k.pts.filter((v,i)=> i%2), x = Math.min(...xs), y = Math.min(...ys); return { x:x-15, y:y-15, w:Math.max(...xs)-x+30, h:Math.max(...ys)-y+30 }; } if(k.s === undefined) return { x:k.pts[0]-55, y:k.pts[1]-55, w:110, h:110 }; const b = asgTextBox(k); return { x:b.x, y:b.y - b.fs, w:b.w, h:b.h }; };
+const asgLeadEnd = (k, b)=>{ const o = k.le || [0, b.fs - 10]; return [b.x + o[0], b.y - b.fs + o[1]]; };
 const asgOnText = (k, x, y)=>{ const f = asgFrame(k); return x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h; };
 function asgAutoFit(k){
   const h = asgFrame(k).h;
@@ -302,7 +303,6 @@ function asgAnnotate(box, a, sub, key, admin){
           const t = $('input.asg-search', tools).value.trim();
           if(!sel){ if(!t) return toast('Tap a mark, or type a remark first'); sel = { p, t:'text', pts:[x,y], s:t }; state.ink.push(sel); $('input.asg-search', tools).value = ''; }
         }
-        else if(tool === 'under' && Math.abs(dx) > 30) state.ink.push({ p, t:'pen', pts:[from[0], from[1], x, from[1]] });
         else if(tap && ASG_STAMPS[tool]) state.ink.push({ p, t:tool, pts:[x,y] });
         from = stroke = null; paint();
       });
@@ -332,7 +332,7 @@ function asgAnnotate(box, a, sub, key, admin){
           const tx = al === 'middle' ? b.x + b.w/2 : al === 'end' ? b.x + b.w - 10 : b.x + 10;
           const col = /^#[0-9a-f]{6}$/i.test(k.c) ? `;fill:${k.c}` : '';
           const spans = b.rows.map((r,i)=>`<tspan x="${tx}" dy="${i?b.lh:0}">${esc(r)}</tspan>`).join('');
-          const frame = note ? `${k.pts.length > 3 ? `<path class="lead" d="M${k.pts[2]} ${k.pts[3]}L${b.x} ${b.y - 10}"/>` : ''}<rect x="${b.x}" y="${b.y - b.fs}" width="${b.w}" height="${b.h}" rx="10"/>` : '';
+          const frame = note ? `${k.pts.length > 3 ? `<path class="lead" d="M${k.pts[2]} ${k.pts[3]}L${asgLeadEnd(k, b).join(' ')}"/>` : ''}<rect x="${b.x}" y="${b.y - b.fs}" width="${b.w}" height="${b.h}" rx="10"/>` : '';
           return `${frame}<text text-anchor="${al}" style="font:${asgFont(k)}${col}" x="${tx}" y="${b.y}">${spans}</text>`;
         }
         if(k.t === 'pen') return `<path d="M${x} ${y}L${k.pts.join(' ')}"/>`;
@@ -363,6 +363,26 @@ function asgAnnotate(box, a, sub, key, admin){
           draw(pg, k.p); place(node, k, pg.H);
         };
         node.onpointerup = node.onpointercancel = ()=>{ node.onpointermove = null; paint(); };
+      });
+    }
+    function ends(pg){
+      const k = sel; if(k.t !== 'note' || k.pts.length < 4) return;
+      [false, true].forEach(atBox=>{
+        const at = ()=> atBox ? asgLeadEnd(k, asgTextBox(k)) : [k.pts[2], k.pts[3]];
+        const dot = el('<div class="asg-box asg-end"></div>');
+        const put = ()=>{ const q = at(); dot.style.left = q[0]/vbW*100+'%'; dot.style.top = q[1]/pg.H*100+'%'; };
+        put(); pg.holder.appendChild(dot);
+        dot.addEventListener('pointerdown', e=>{
+          e.preventDefault(); e.stopPropagation(); dot.setPointerCapture(e.pointerId);
+          const q = at(), o = k.le || [0, asgTextBox(k).fs - 10], old = o.slice(), unit = vbW/pg.wrap.getBoundingClientRect().width, sx = e.clientX, sy = e.clientY;
+          dot.onpointermove = m=>{
+            const dx = Math.round((m.clientX-sx)*unit), dy = Math.round((m.clientY-sy)*unit);
+            delete k.ai;
+            if(atBox) k.le = [old[0]+dx, old[1]+dy]; else { k.pts[2] = q[0]+dx; k.pts[3] = q[1]+dy; }
+            draw(pg, k.p); put();
+          };
+          dot.onpointerup = dot.onpointercancel = ()=>{ dot.onpointermove = null; paint(); };
+        });
       });
     }
     function panel(){
@@ -415,7 +435,7 @@ function asgAnnotate(box, a, sub, key, admin){
           }
           pg.holder.appendChild(line);
         });
-        if(sel && sel.p === p) frame(pg);
+        if(sel && sel.p === p){ frame(pg); ends(pg); }
       });
       const c = $('.asg-count', box);
       if(c && a.questionCount){
@@ -425,7 +445,7 @@ function asgAnnotate(box, a, sub, key, admin){
       }
     }
     if(admin){
-      tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['under','Underline'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['erase','Eraser'],['undo','Undo']]
+      tools.innerHTML = '<div class="tab-filter">' + [['scroll','Scroll'],['pen','Pen'],['tick','✓'],['cross','✗'],['circle','◯'],['text','Text'],['lines','Lines'],['erase','Eraser'],['undo','Undo']]
         .map(t=>`<button data-k="${t[0]}" class="${t[0]===tool?'active':''}">${t[1]}</button>`).join('') + '</div><input class="asg-search" placeholder="Remark or marks, then tap the page"><div class="asg-sel"></div>';
       tools.addEventListener('click', e=>{
         const b = e.target.closest('button'); if(!b || !b.dataset.k) return;
@@ -562,11 +582,11 @@ function asgDrawMarks(g, ink){
   g.lineCap = g.lineJoin = 'round';
   ink.forEach(k=>{
     const [x,y] = k.pts;
-    g.save(); g.strokeStyle = g.fillStyle = '#e02424'; g.lineWidth = 6;
+    g.save(); g.strokeStyle = g.fillStyle = '#e02424'; g.lineWidth = 3.5;
     if(k.s !== undefined){
       const b = asgTextBox(k), al = k.al || 'start';
       if(k.t === 'note'){
-        if(k.pts.length > 3){ g.lineWidth = 2; g.setLineDash([6,8]); g.beginPath(); g.moveTo(k.pts[2], k.pts[3]); g.lineTo(b.x, b.y - 10); g.stroke(); g.setLineDash([]); }
+        if(k.pts.length > 3){ g.lineWidth = 2; g.setLineDash([6,8]); g.beginPath(); g.moveTo(k.pts[2], k.pts[3]); g.lineTo(...asgLeadEnd(k, b)); g.stroke(); g.setLineDash([]); }
         g.lineWidth = 3; g.fillStyle = '#fff5f5'; g.fillRect(b.x, b.y - b.fs, b.w, b.h); g.strokeRect(b.x, b.y - b.fs, b.w, b.h); g.fillStyle = '#991b1b';
       }
       if(k.c) g.fillStyle = k.c;
@@ -578,65 +598,105 @@ function asgDrawMarks(g, ink){
     g.restore();
   });
 }
-// d = { title, subject, student, date, marks, total, questions, ink, sheets, vbW, logo }
+// area of a page that holds writing: local contrast, ignoring long straight paper edges and rules; all marks are included
+function asgContentBox(img, H, marks){
+  const W = 500, h = Math.round(H/2), c = document.createElement('canvas'); c.width = W; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently:true }); g.drawImage(img, 0, 0, W, h);
+  const d = g.getImageData(0, 0, W, h).data, L = i=> d[i*4]*.3 + d[i*4+1]*.59 + d[i*4+2]*.11, on = new Uint8Array(W*h);
+  for(let y=2; y<h-3; y++) for(let x=2; x<W-3; x++){ const i = y*W+x, v = L(i); if(Math.abs(v-L(i+1)) > 22 || Math.abs(v-L(i+W)) > 22) on[i] = 1; }
+  const drop = [];
+  const runs = (n, m, at, max)=>{ for(let a=0; a<n; a++){ let s = 0; for(let b=0; b<=m; b++){ if(b<m && on[at(a,b)]) continue; if(b-s > max) for(let j=s; j<b; j++) drop.push(at(a,j)); s = b+1; } } };
+  runs(h, W, (y,x)=> y*W+x, W*.3); runs(W, h, (x,y)=> y*W+x, h*.3);
+  drop.forEach(i=> on[i] = 0);
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  const add = (ax,ay,bx,by)=>{ x0 = Math.min(x0,ax); y0 = Math.min(y0,ay); x1 = Math.max(x1,bx); y1 = Math.max(y1,by); };
+  for(let i=0; i<on.length; i++) if(on[i]){ const x = (i%W)*2, y = Math.floor(i/W)*2; add(x, y, x+2, y+2); }
+  if(x1 < 0) add(0, 0, 1000, H);
+  marks.forEach(k=>{ const f = asgFrame(k); add(f.x, f.y, f.x+f.w, f.y+f.h); if(k.t === 'note' && k.pts.length > 3) add(k.pts[2]-5, k.pts[3]-5, k.pts[2]+5, k.pts[3]+5); });
+  x0 = Math.max(0, x0-25); y0 = Math.max(0, y0-25); x1 += 25; y1 = Math.min(H, y1+25);
+  return { x:x0, y:y0, w:x1-x0, h:y1-y0 };
+}
+// d = { title, subject, student, date, marks, total, questions, ink, sheets, vbW, logo, observation }
 function asgReportPages(d){
-  const pages = [], W = ASG_W - 2*ASG_M;
+  const pages = [], W = ASG_W - 2*ASG_M, P = '#3b1578', RED = '#b91c1c', INK = '#262431', LAV = '#f3f0fd', END = ASG_H - 100;
   let g, y;
-  const font = (size, weight)=> g.font = `${weight || 400} ${size}px system-ui,sans-serif`;
+  const font = (s, w)=> g.font = `${w || 400} ${s}px system-ui,sans-serif`;
+  const say = (t, x, ty, s, w, col, al)=>{ font(s, w); g.fillStyle = col || INK; g.textAlign = al || 'left'; g.fillText(t, x, ty); g.textAlign = 'left'; };
+  const box = (x, by, w, h, col)=>{ g.fillStyle = col; g.fillRect(x, by, w, h); };
+  const rows = (t, w, s, wt)=>{ font(s, wt); return asgRows(g, t, w); };
+  const lines = (list, x, ty, s, wt, col)=>{ list.forEach((r,i)=> say(r, x, ty + s + i*s*1.4, s, wt, col)); return list.length*s*1.4; };
   const page = ()=>{
     const c = document.createElement('canvas'); c.width = ASG_W; c.height = ASG_H; pages.push(c);
-    g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, ASG_W, ASG_H); y = ASG_M;
+    g = c.getContext('2d'); box(0, 0, ASG_W, ASG_H, '#fff');
+    const first = pages.length === 1, size = first ? 118 : 72, top = first ? 70 : 40;
+    let x = ASG_M;
+    if(d.logo){ g.drawImage(d.logo, x, top, size, size); x += size + 30; box(x - 15, top + 6, 2, size - 12, '#c4b5fd'); x += 10; }
+    say('Atomic Minds · Evaluated Answer Script', x, top + (first ? 60 : 47), first ? 44 : 30, 700, P);
+    if(first) say('A C A D E M I C   A S S E S S M E N T   R E P O R T', x, top + 102, 19, 600, '#6d5ba8');
+    y = top + size + 20; box(ASG_M, y, W, 3, P); y += 30;
   };
-  const room = h=>{ if(y + h > ASG_H - 110) page(); };
-  const text = (s, size, weight, color, x, w)=>{
-    font(size, weight);
-    const rows = asgRows(g, s, w || W);
-    rows.forEach(r=>{ room(size*1.4); font(size, weight); g.fillStyle = color || '#1f2937'; g.fillText(r, x || ASG_M, y + size); y += size*1.4; });
-  };
-  const rule = color=>{ g.fillStyle = color || '#d1d5db'; g.fillRect(ASG_M, y, W, 2); y += 16; };
-  // 1. summary
   page();
-  if(d.logo){ const w = Math.min(320, 110*d.logo.width/d.logo.height); g.drawImage(d.logo, ASG_M, y, w, w*d.logo.height/d.logo.width); y += 130; }
-  text('Atomic Minds · Evaluated Answer Script', 40, 700, '#4c1d95'); rule('#7f77dd');
-  text(`Student: ${d.student}\nAssignment: ${d.title}${d.subject ? '\nSubject: ' + d.subject : ''}${d.date ? '\nSubmitted: ' + d.date : ''}`, 26);
-  { const cx = ASG_W - ASG_M - 150, cy = y + 90;
-    g.save(); g.strokeStyle = g.fillStyle = '#c11616'; g.lineWidth = 6; g.textAlign = 'center';
-    g.beginPath(); g.ellipse(cx, cy, 130, 118, -0.15, 0, Math.PI*2); g.stroke(); g.fillRect(cx - 65, cy - 3, 130, 6);
-    font(76, 700); g.fillText(d.marks, cx, cy - 20); g.fillText(d.total, cx, cy + 80);
-    font(30, 700); g.fillText(`${Math.round(d.marks/d.total*1000)/10}%`, cx, cy + 165); g.restore(); }
-  y += 310;
-  const row = (q, m, remark, bold)=>{
-    font(23); const n = asgRows(g, remark, W - 330).length;
-    room(n*32 + 30);
-    const top = y; text(q, 23, 700, '', ASG_M, 150); y = top; text(m, 23, 700, bold ? '' : '#c11616', ASG_M + 170, 140); y = top;
-    text(remark, 23, bold ? 700 : 400, '', ASG_M + 330, W - 330); y = Math.max(y, top + 32) + 8; rule();
-  };
-  if(d.questions.length) row('Question', 'Marks', 'Examiner remark', true);
-  else if(d.comment) text('Examiner remark\n' + d.comment, 26);
-  d.questions.forEach(q=> row('Q' + q.q, `${q.marks} / ${q.max}`, q.comment || ''));
-  room(130); y += 60; g.fillStyle = '#374151'; g.fillRect(ASG_W - ASG_M - 320, y, 320, 2); y += 8;
-  text('Ayan Sir\nExaminer, Atomic Minds', 24, 700, '', ASG_W - ASG_M - 320, 320);
-  // 2. the student's pages with the marking
+  [['Student Name', d.student], ['Assignment', d.title], ['Subject', d.subject || '—']].forEach((r,i)=>{ say(r[0], ASG_M, y+28+i*40, 24, 700, P); say(': ' + r[1], ASG_M+200, y+28+i*40, 24); });
+  [['Submitted On', d.date || '—'], ['Evaluated On', new Date().toLocaleDateString('en-IN')]].forEach((r,i)=>{ say(r[0], 760, y+28+i*40, 23, 700, P); say(': ' + r[1], 940, y+28+i*40, 23); });
+  y += 140;
+  const lost = Math.round((d.total - d.marks)*100)/100;
+  box(ASG_M, y, W, 140, LAV);
+  say(`${d.marks} / ${d.total}`, ASG_M+220, y+100, 80, 700, RED, 'center');
+  say(`${Math.round(d.marks/d.total*1000)/10}%`, ASG_M+590, y+95, 62, 700, P, 'center');
+  box(ASG_M+440, y+30, 2, 80, '#a78bfa'); box(ASG_M+740, y+30, 2, 80, '#a78bfa');
+  say(`Marks Obtained: ${d.marks}`, ASG_M+780, y+62, 28, 600); say(`Marks Lost: ${lost}`, ASG_M+780, y+108, 28, 600, RED);
+  y += 170;
+  const obs = rows(d.observation, W - 60, 23), after = obs.length*32 + 220;
+  // shrink the table type a little, if needed, so the summary stays on one page
+  let fs, lh, table, natural;
+  for(fs of [22, 20, 18]){
+    lh = fs*1.34; table = d.questions.map(q=> ({ q, t:rows(q.comment || '', W - 385, fs) }));
+    natural = table.reduce((n,r)=> n + r.t.length*lh + 14, 56);
+    if(natural <= END - y - after) break;
+  }
+  const pad = Math.max(0, Math.min(36, (END - y - after - natural)/(table.length || 1)));
+  const head = ()=>{ box(ASG_M, y, W, 56, P); say('Question', ASG_M+24, y+37, 23, 700, '#fff'); say('Marks', ASG_M+255, y+37, 23, 700, '#fff', 'center'); say('Examiner remark', ASG_M+360, y+37, 23, 700, '#fff'); y += 56; };
+  if(table.length) head();
+  table.forEach((r,i)=>{
+    const h = r.t.length*lh + 14 + pad;
+    if(y + h > END){ page(); head(); }
+    box(ASG_M, y, W, h, i%2 ? LAV : '#fff'); box(ASG_M, y+h-1, W, 1, '#d8d0f0'); box(ASG_M+170, y, 1, h, '#d8d0f0'); box(ASG_M+340, y, 1, h, '#d8d0f0');
+    say('Q' + r.q.q, ASG_M+24, y+h/2+8, 23, 700); say(`${r.q.marks} / ${r.q.max}`, ASG_M+255, y+h/2+8, 24, 700, RED, 'center');
+    r.t.forEach((t,j)=> say(t, ASG_M+360, y + (h - r.t.length*lh)/2 + fs + j*lh, fs)); y += h;
+  });
+  if(y + after > END) page();
+  y += 30; box(ASG_M, y, W, obs.length*32 + 78, LAV); box(ASG_M, y, 6, obs.length*32 + 78, P);
+  say('Overall Examiner Observation', ASG_M+30, y+40, 25, 700, P); lines(obs, ASG_M+30, y+52, 23);
+  y += obs.length*32 + 120;
+  say('Ayan Sir', ASG_W-ASG_M, y+30, 28, 700, INK, 'right'); say('Examiner, Atomic Minds', ASG_W-ASG_M, y+64, 21, 400, '#4b5563', 'right');
   d.sheets.forEach((s, i)=>{
     page();
-    text(`${d.title} · Answer script, page ${i+1} of ${d.sheets.length}`, 22, 400, '#6b7280'); rule();
-    const k = Math.min((ASG_W - 60)/d.vbW, (ASG_H - y - 100)/s.H);
-    g.save(); g.translate((ASG_W - d.vbW*k)/2, y); g.scale(k, k);
-    g.drawImage(s.img, 0, 0, 1000, s.H); asgDrawMarks(g, d.ink.filter(m=> m.p === i)); g.restore();
+    say(`${d.title} · Answer script, page ${i+1} of ${d.sheets.length}`, ASG_M, y+10, 21, 400, '#6b7280'); y += 30;
+    const marks = d.ink.filter(m=> m.p === i), c = asgContentBox(s.img, s.H, marks);
+    const k = Math.min((ASG_W - 60)/c.w, (END - y)/c.h, 2);
+    g.save(); g.translate((ASG_W - c.w*k)/2, y); g.scale(k, k); g.translate(-c.x, -c.y);
+    g.beginPath(); g.rect(c.x, c.y, c.w, c.h); g.clip();
+    g.drawImage(s.img, 0, 0, 1000, s.H); asgDrawMarks(g, marks); g.restore();
   });
-  // 3. where marks were lost
   page();
-  text('Where marks were lost & how to improve', 38, 700, '#4c1d95'); rule('#7f77dd');
-  const lost = d.questions.filter(q=> +q.marks < +q.max);
-  if(!lost.length) text(d.questions.length ? 'No marks were lost.' : d.comment || 'No detailed feedback was added.', 28);
-  lost.forEach(q=>{
-    room(200); y += 10;
-    text(`Q${q.q}: ${q.marks} / ${q.max} (${Math.round((q.max - q.marks)*100)/100} lost)`, 28, 700, '#c11616');
-    ASG_FIELDS.slice(1).forEach(f=>{ if(q[f[0]]) { room(75); text(f[1], 20, 700, '#6b7280'); text(q[f[0]], 24); y += 6; } });
-    if(!ASG_FIELDS.slice(1).some(f=> q[f[0]])) text(q.comment || '', 24);
-    rule();
+  box(ASG_M, y, W, 66, P); say('Where Marks Were Lost & How to Improve', ASG_M+24, y+43, 28, 700, '#fff'); y += 86;
+  const items = d.questions.filter(q=> +q.marks < +q.max).map(q=>{
+    const f = ASG_FIELDS.slice(1).map(x=> [x[1], q[x[0]]]).filter(x=> x[1]);
+    if(!f.length) f.push(['Examiner remark', q.comment || '']);
+    const parts = f.map(x=> [x[0], rows(x[1], W - 290, 23)]);
+    return { q, parts, h:parts.reduce((n,p)=> n + 28 + p[1].length*32.2 + 8, 30) };
   });
-  pages.forEach((c, i)=>{ const f = c.getContext('2d'); f.fillStyle = '#6b7280'; f.font = '20px system-ui,sans-serif'; f.fillText('Atomic Minds', ASG_M, ASG_H - 40); f.textAlign = 'right'; f.fillText(`Page ${i+1} of ${pages.length}`, ASG_W - ASG_M, ASG_H - 40); });
+  const gap = Math.max(16, Math.min(60, (END - y - items.reduce((n,x)=> n+x.h, 0))/(items.length + 1)));
+  if(!items.length) say(d.questions.length ? 'No marks were lost.' : 'No question-wise feedback was added.', ASG_M, y+40, 26);
+  items.forEach(it=>{
+    if(y + it.h > END) page();
+    box(ASG_M, y, 230, it.h, LAV); box(ASG_M, y+it.h, W, 2, '#d8d0f0');
+    say('Q' + it.q.q, ASG_M+24, y+48, 30, 700, P); say(`${Math.round((it.q.max-it.q.marks)*100)/100} lost`, ASG_M+24, y+86, 23, 700, RED); say(`${it.q.marks} / ${it.q.max}`, ASG_M+24, y+118, 21);
+    let ty = y + 14;
+    it.parts.forEach(p=>{ say(p[0], ASG_M+260, ty+22, 20, 700, P); ty += 28; ty += lines(p[1], ASG_M+260, ty, 23) + 8; });
+    y += it.h + gap;
+  });
+  pages.forEach((c, i)=>{ g = c.getContext('2d'); box(ASG_M, ASG_H-72, W, 2, P); say('Atomic Minds', ASG_M, ASG_H-36, 21, 700, P); say(`Page ${i+1} of ${pages.length}`, ASG_W-ASG_M, ASG_H-36, 21, 400, P, 'right'); });
   return pages;
 }
 function asgPdf(jpegs){
@@ -672,6 +732,24 @@ async function asgReportLinks(card, key, a){
     await asgShowFiles(pages, [{ type:'application/pdf', data }]);
   }catch(e){ console.error(e); pages.textContent = 'Couldn’t load the evaluated PDF. Close and try again.'; }
 }
+// the teacher's own comment if written; otherwise a plain summary of the marks
+function asgObservation(comment, q){
+  if(comment && !/^Q\d/.test(comment)) return comment;
+  if(!q.length) return 'Marks awarded by the examiner.';
+  const full = q.filter(x=> +x.marks >= +x.max).map(x=> 'Q' + x.q), part = q.filter(x=> +x.marks < +x.max).map(x=> 'Q' + x.q);
+  return (full.length ? `Full marks in ${full.join(', ')}. ` : '') + (part.length ? `Marks were lost in ${part.join(', ')}; see the last page.` : '');
+}
+function asgFlags(q, total){
+  const out = [], max = q.reduce((n,x)=> n + (+x.max || 0), 0);
+  if(q.length && Math.abs(max - total) > .01) out.push(`Question maximums add to ${max}, not ${total}.`);
+  q.forEach(x=>{
+    if(+x.marks > +x.max || +x.marks < 0) out.push(`Q${x.q}: marks are out of range.`);
+    if(x.unclear) out.push(`Q${x.q}: AI was unsure.`);
+    if(+x.marks < +x.max && !x.why) out.push(`Q${x.q}: marks cut without a reason.`);
+    if(+x.marks >= +x.max && x.why) out.push(`Q${x.q}: full marks, but a deduction reason is written.`);
+  });
+  return out;
+}
 async function asgPreviewPdf(box, a, sub, student, publish){
   const m = $('.asg-mark', box).value, q = box.aiQuestions || [];
   if(!box.asg) return toast('Wait for the copy to load');
@@ -683,11 +761,17 @@ async function asgPreviewPdf(box, a, sub, student, publish){
   await logo.decode().catch(()=>{});
   const sec = asgStamp(sub);
   const jpegs = asgReportPages({ title:a.title, subject:a.subject, student, date: sec ? new Date(sec*1000).toLocaleDateString('en-IN') : '', marks:+m, total:a.totalMarks,
-    questions:q, comment:$('.asg-comment', box).value.trim(), ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
+    questions:q, observation:asgObservation($('.asg-comment', box).value.trim(), q), ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
   const url = URL.createObjectURL(asgPdf(jpegs));
   const view = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
     <div class="asg-actions"><a class="btn-sm btn-ghost" download="${esc(a.title + '_' + student)}.pdf" href="${url}">Download</a><button class="btn btn-primary">Approve &amp; publish</button></div>${jpegs.map(j=> `<img src="${j}" style="width:100%;margin-top:8px">`).join('')}</div></div>`);
   document.body.appendChild(view);
+  const flags = asgFlags(q, a.totalMarks);
+  if(flags.length){
+    const warn = el(`<div class="asg-err"><b>Review before approving</b><br>${flags.map(esc).join('<br>')}<br><label><input type="checkbox"> I have checked these</label></div>`);
+    $('.asg-actions', view).before(warn); $('.btn-primary', view).disabled = true;
+    $('input', warn).addEventListener('change', e=>{ $('.btn-primary', view).disabled = !e.target.checked; });
+  }
   $('.btn-primary', view).addEventListener('click', async e=>{
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Publishing…';
     try{ await publish(asgPdf(jpegs)); view.remove(); URL.revokeObjectURL(url); }
