@@ -16,8 +16,8 @@ function asgMath(node){
 }
 // one block per numbered question, with [2M] shown as a marks tag
 function asgPaperHtml(text){
-  return String(text||'').trim().split(/\n(?=\s*\d+[.)]\s)/).filter(Boolean).map(q=>
-    `<div class="asg-q">${esc(q.trim()).replace(/\[(\d+)\s*M\]/, '<span class="asg-mk">$1 marks</span>')}</div>`).join('');
+  return String(text||'').trim().split(/\n(?=\s*(?:\d+[.)]|\(?[a-h]\))\s)/).filter(Boolean).map(q=>
+    `<div class="asg-q">${esc(q.trim()).replace(/\[(\d+(?:\.\d+)?)\s*M\]/g, '<span class="asg-mk">$1 marks</span>')}</div>`).join('');
 }
 async function asgCall(body){
   body.token = await firebase.auth().currentUser.getIdToken();
@@ -48,9 +48,9 @@ async function asgShowFiles(node, files){
   }
 }
 function asgEnds(a, sub){
-  if(a.mode !== 'timed' || !sub || !sub.startedAt) return null;
+  if(!a.writeMinutes || !sub || !sub.startedAt) return null; // 0 minutes = no timer, for either type
   const t = sub.startedAt.toMillis(), write = t + a.writeMinutes*60000;
-  return { write, upload: write + a.uploadMinutes*60000 };
+  return { write, upload: sub.reopened || !a.uploadMinutes ? Infinity : write + a.uploadMinutes*60000 };
 }
 function asgLeft(ms){
   const s = Math.max(0, Math.ceil(ms/1000)), h = Math.floor(s/3600);
@@ -106,7 +106,7 @@ async function openAssignment(a, sub, uid){
       <div class="asg-title">${esc(a.title)}</div>
       ${ends ? '<div class="asg-timer"><span></span><b></b></div>' : ''}
       <div class="asg-body"><div class="asg-paper">${asgPaperHtml(p.text)}<div class="asg-files"></div></div>
-      <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Choose your answers</b><span>One PDF, or photos (up to 10 MB)</span></label>
+      <label class="asg-pick"><input type="file" accept="application/pdf,image/*" multiple><b>Choose your answers</b><span>One PDF, or photos (up to 10 MB)</span></label><div class="asg-thumbs"></div>
       <button class="btn btn-primary">Submit answers</button></div></div></div>`);
     document.body.appendChild(box);
     asgMath($('.asg-paper', box));
@@ -121,7 +121,9 @@ async function openAssignment(a, sub, uid){
       if(!box.isConnected) return clearInterval(timer);
       const now = Date.now(), writing = now < ends.write, bar = $('.asg-timer', box);
       $('span', bar).textContent = writing ? 'Writing time left' : now < ends.upload ? 'Stop writing. Upload now' : 'Time is over';
-      $('b', bar).textContent = asgLeft((writing ? ends.write : ends.upload) - now);
+      const open = !writing && ends.upload === Infinity;
+      if(open) $('span', bar).textContent = 'Writing time is over. Upload your answers';
+      $('b', bar).textContent = open ? '' : asgLeft((writing ? ends.write : ends.upload) - now);
       bar.classList.toggle('late', !writing || ends.write - now <= 5*60000);
       const paperBox = $('.asg-paper', box); if(paperBox) paperBox.hidden = !writing;
       if(now >= ends.upload){ clearInterval(timer); if(!busy) $('.asg-body', box).innerHTML = '<div class="card">Time is over. Answers can’t be submitted now.</div>'; }
@@ -129,12 +131,12 @@ async function openAssignment(a, sub, uid){
     if(ends){ timer = setInterval(tick, 1000); tick(); }
     asgAwake(box);
     $('.sheet-close', box).addEventListener('click', ()=>{ clearInterval(timer); box.remove(); });
-    pick.addEventListener('change', ()=>{ $('.asg-pick span', box).textContent = Array.from(pick.files).map(f=>f.name).join(', '); });
+    const chosen = asgPicker(box, pick);
     send.addEventListener('click', async ()=>{
       if(!pick.files.length) return toast('Choose your answers');
       busy = true; send.disabled = true; send.textContent = 'Uploading…';
       try{
-        const out = await asgCall({ action:'upload', assignmentId:a.id, files: await asgEncode(pick) });
+        const out = await asgCall({ action:'upload', assignmentId:a.id, files: await chosen() });
         await ref.update({ status:'submitted', fileIds:out.fileIds, submittedAt: firebase.firestore.FieldValue.serverTimestamp() });
         clearInterval(timer); box.remove(); toast('Answers submitted');
         openCopy(a, { status:'submitted' }, uid + '_' + a.id);
@@ -562,6 +564,55 @@ function asgAiPanel(box, a, key){
   });
 }
 
+// photos become A4 pages of one PDF; HEIC is converted on the phone
+async function asgImage(file){
+  try{ return await createImageBitmap(file); }
+  catch(e){
+    if(!/\.hei[cf]$/i.test(file.name)) throw new Error('Couldn’t read ' + file.name);
+    if(!window.heic2any) await new Promise((ok,no)=>{ const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/heic2any/0.0.4/heic2any.min.js'; s.onload = ok; s.onerror = ()=> no(new Error('Couldn’t load the HEIC converter')); document.head.appendChild(s); });
+    return createImageBitmap([].concat(await heic2any({ blob:file, toType:'image/jpeg', quality:0.9 }))[0]);
+  }
+}
+async function asgPhotoPage(file){
+  const img = await asgImage(file), c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = ASG_W; c.height = ASG_H; g.fillStyle = '#fff'; g.fillRect(0, 0, ASG_W, ASG_H);
+  const k = Math.min(ASG_W/img.width, ASG_H/img.height);
+  g.drawImage(img, (ASG_W - img.width*k)/2, 0, img.width*k, img.height*k);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+function asgPicker(box, pick){
+  const note = $('.asg-pick span', box), host = $('.asg-thumbs', box), send = $('.btn-primary', box);
+  let pages = [], pdf = null;
+  function paint(){
+    note.textContent = pdf ? pdf.name : pages.length ? `${pages.length} page(s). Tap to add more` : 'One PDF, or photos (up to 10 MB)';
+    host.innerHTML = '';
+    pages.forEach((u,i)=>{
+      const t = el(`<figure><img src="${u}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button">↑</button><button type="button">✕</button></figure>`);
+      const [up, del] = $all('button', t); up.disabled = !i;
+      up.addEventListener('click', ()=>{ pages.splice(i-1, 0, pages.splice(i, 1)[0]); paint(); });
+      del.addEventListener('click', ()=>{ pages.splice(i, 1); paint(); });
+      host.appendChild(t);
+    });
+  }
+  pick.addEventListener('change', async ()=>{
+    const files = Array.from(pick.files); pick.value = '';
+    if(!files.length) return;
+    send.disabled = true; note.textContent = 'Preparing pages…';
+    try{
+      const doc = files.find(f=> /pdf$/i.test(f.type || f.name));
+      if(doc){ pdf = doc; pages = []; }
+      else { for(const f of files) pages.push(await asgPhotoPage(f)); pdf = null; }
+      paint();
+    }catch(e){ console.error(e); paint(); toast(e.message); }
+    send.disabled = false;
+  });
+  return async ()=>{
+    const blob = pdf || (pages.length && asgPdf(pages));
+    if(!blob) throw new Error('Choose your answers first');
+    if(blob.size > ASG_MAX_BYTES) throw new Error('Files are over 10 MB');
+    return [{ type:'application/pdf', data: await asgBase64(blob) }];
+  };
+}
 // ---------- evaluated PDF: A4 pages drawn on canvas (same text boxes as the editor), then wrapped as a PDF ----------
 const ASG_W = 1240, ASG_H = 1754, ASG_M = 80;
 function asgRows(g, text, w){
@@ -778,4 +829,20 @@ async function asgPreviewPdf(box, a, sub, student, publish){
     catch(x){ console.error(x); toast('Couldn’t publish'); b.disabled = false; b.textContent = 'Approve & publish'; }
   });
   $('.sheet-close', view).addEventListener('click', ()=>{ view.remove(); URL.revokeObjectURL(url); });
+}
+
+const ASG_SAMPLE = String.raw`1. Prove that $C_P - C_V = R$ for an ideal gas. [3M]
+2. Balance: $\ce{KMnO4 + HCl -> KCl + MnCl2 + H2O + Cl2}$ [2M]
+3. For $\ce{N2(g) + 3H2(g) <=> 2NH3(g)}$, write $K_p$. [2M]
+4. Name $\ce{[Co(NH3)6]Cl3}$ and give the oxidation state of S in $\ce{SO4^2-}$. [2M]
+5. Evaluate $\int_0^1 x^{2}\,dx$ and $\lim_{x \to 0} \frac{\sin x}{x}$. [3M]
+6. a) Find $E = mc^{2}$ for $m = 2 \times 10^{-3}\,\text{kg}$. [1.5M]
+b) Solve $\sqrt{x^{2}+9} = 5$. [1.5M]
+7. Show that: $$\Delta G^{\circ} = -nFE^{\circ}_{cell}$$ [2M]`;
+function asgFormatHelp(){
+  const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+    <div class="asg-title">Question format</div><p class="asg-note">Start each question with a number, each part with a) b). Marks as [2M]. Maths goes in $…$, chemistry in $\\ce{…}$.</p><pre class="asg-sample">${esc(ASG_SAMPLE)}</pre><div class="asg-actions"><button class="btn btn-primary">Copy sample</button></div></div></div>`);
+  document.body.appendChild(box);
+  $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  $('.btn-primary', box).addEventListener('click', ()=> navigator.clipboard.writeText(ASG_SAMPLE).then(()=> toast('Copied'), ()=> toast('Select and copy the text')));
 }

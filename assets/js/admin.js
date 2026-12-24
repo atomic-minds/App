@@ -4161,11 +4161,11 @@ function renderAsgCreate(container){
     <div class="field"><label>Subject</label><input id="aSubject"></div>
     <div class="field half"><label>Batch</label><select id="aBatch"><option value="${GENERAL_BATCH_ID}">Free Demo</option></select></div>
     <div class="field half"><label>Type</label><select id="aMode"><option value="timed">Test</option><option value="practice">Practice</option></select></div>
-    <div class="field half"><label>Writing minutes</label><input id="aWrite" type="number" value="45"></div>
-    <div class="field half"><label>Upload minutes</label><input id="aUpload" type="number" value="10"></div>
+    <div class="field half"><label>Writing minutes (0 = none)</label><input id="aWrite" type="number" value="45"></div>
+    <div class="field half"><label>Upload minutes (0 = no limit)</label><input id="aUpload" type="number" value="10"></div>
     <div class="field half"><label>Total marks</label><input id="aMarks" type="number" value="20"></div>
     <div class="field half"><label>Number of questions</label><input id="aCount" type="number" min="1"></div>
-    <div class="field"><label>Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
+    <div class="field"><label><button type="button" class="asg-help" aria-label="Question format">ⓘ</button> Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
     <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
     <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
     <label class="asg-pick"><input type="file" id="aKey" accept="application/pdf,image/*" multiple><b>Add model answers for AI check</b><span>Optional. Only you see it; used for every student.</span></label>
@@ -4176,12 +4176,13 @@ function renderAsgCreate(container){
   db.collection('batches').get().then(s=> s.forEach(d=>
     $('#aBatch', root).appendChild(el(`<option value="${esc(d.id)}">${esc(d.data().name)}</option>`))));
   $('#aPrev', root).addEventListener('click', ()=>{ const n = $('#aView', root); n.innerHTML = asgPaperHtml(v('aPaper')); asgMath(n); });
+  $('.asg-help', root).addEventListener('click', e=>{ e.preventDefault(); asgFormatHelp(); });
   $('#aKey', root).addEventListener('change', e=>{ $('#aKey + b + span', root).textContent = Array.from(e.target.files).map(f=> f.name).join(', '); });
   $('#aFiles', root).addEventListener('change', e=>{ $('#aFiles + b + span', root).textContent = Array.from(e.target.files).map(f=>f.name).join(', '); });
   const save = $('#aSave', root);
   save.addEventListener('click', async ()=>{
     const write = +v('aWrite'), upload = +v('aUpload'), marks = +v('aMarks');
-    if(!v('aTitle') || (!v('aPaper') && !$('#aFiles', root).files.length) || !(marks>0) || !(write>0) || !(upload>0)) return toast('Fill all the fields');
+    if(!v('aTitle') || (!v('aPaper') && !$('#aFiles', root).files.length) || !(marks>0) || !(write>=0) || !(upload>=0)) return toast('Fill all the fields');
     save.disabled = true;
     try{
       const ref = col.doc(), batch = db.batch();
@@ -4233,7 +4234,6 @@ async function renderAsgList(body, results){
     asg = a.docs.map(d=> Object.assign({ id:d.id }, d.data()));
     b.forEach(d=> batches[d.id] = d.data().name); batches[GENERAL_BATCH_ID] = 'Free Demo';
     subs = s.docs.map(d=> Object.assign({ key:d.id }, d.data()));
-    if(results) subs = subs.filter(x=> x.status !== 'writing');
     if(st) st.forEach(d=> names[d.id] = d.data().fullName);
   }catch(e){ console.error(e); body.innerHTML = '<div class="card">Couldn’t load.</div>'; return; }
   const opts = (all, pairs)=> `<select><option value="">${all}</option>${pairs.map(p=> `<option value="${esc(p[0])}">${esc(p[1])}</option>`).join('')}</select>`;
@@ -4260,10 +4260,16 @@ async function renderAsgList(body, results){
         .filter(r=> r.a && (!v[0] || r.a.batchId === v[0]) && (!v[1] || r.a.subject === v[1]) && (!v[2] || r.x.status === v[2]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
       shown.forEach(r=>{
         const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
-          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span></div></div>
+          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.status==='writing' ? 'Not submitted' : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span></div></div>
           <button class="btn-sm btn-ghost">Open</button><button class="btn-sm btn-danger" aria-label="Delete">${icon('trash',16)}</button></div>`);
         const [open, del] = $all('button', card);
-        open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
+        if(r.x.status === 'writing'){
+          const ends = asgEnds(r.a, r.x), late = ends && Date.now() > ends.upload;
+          open.textContent = r.x.reopened ? 'Upload allowed' : 'Allow upload'; open.disabled = !late;
+          open.addEventListener('click', ()=> db.collection('submissions').doc(r.x.key).update({ reopened:true })
+            .then(()=>{ r.x.reopened = true; open.textContent = 'Upload allowed'; open.disabled = true; toast('Upload allowed'); })
+            .catch(e=>{ console.error(e); toast('Couldn’t allow upload'); }));
+        } else open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
         del.addEventListener('click', ()=> remove([r.x.key], ()=> dropSubs([r.x.key])));
         list.appendChild(card);
       });

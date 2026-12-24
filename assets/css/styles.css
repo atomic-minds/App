@@ -782,3 +782,8 @@ html.tms-enter .bottom-nav{animation:enterUp .55s var(--ease-out) .2s backwards}
 .asg-page[data-tool="under"]{touch-action:none}
 .asg-page svg path{stroke-width:3.5}.asg-page svg path.lead{stroke-width:2}
 .asg-box.asg-end{width:28px;height:28px;margin:-14px;border:8px solid transparent;border-radius:50%;background:#16a34a padding-box;z-index:3}
+.asg-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.asg-thumbs figure{margin:0;width:92px;display:grid;grid-template-columns:1fr 1fr;gap:4px;text-align:center;font-size:12px}
+.asg-thumbs img,.asg-thumbs figcaption{grid-column:1/-1}.asg-thumbs img{width:100%;border-radius:6px;background:#fff}
+.asg-thumbs button{background:var(--surface);color:inherit;border:1px solid var(--border);border-radius:8px;min-height:32px}
+.asg-help{background:none;border:0;color:inherit;font-size:16px;padding:0 4px}
+.asg-sample{white-space:pre-wrap;word-break:break-word;font-size:12px;padding:10px;border:1px solid var(--border);border-radius:10px;user-select:text}
