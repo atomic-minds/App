@@ -133,7 +133,7 @@ async function openAssignment(a, sub, uid){
     $('.sheet-close', box).addEventListener('click', ()=>{ clearInterval(timer); box.remove(); });
     const chosen = asgPicker(box, pick);
     send.addEventListener('click', async ()=>{
-      if(!pick.files.length) return toast('Choose your answers');
+      if(!chosen.ready()) return toast('Choose your answers');
       busy = true; send.disabled = true; send.textContent = 'Uploading…';
       try{
         const out = await asgCall({ action:'upload', assignmentId:a.id, files: await chosen() });
@@ -606,12 +606,14 @@ function asgPicker(box, pick){
     }catch(e){ console.error(e); paint(); toast(e.message); }
     send.disabled = false;
   });
-  return async ()=>{
+  const get = async ()=>{
     const blob = pdf || (pages.length && asgPdf(pages));
     if(!blob) throw new Error('Choose your answers first');
     if(blob.size > ASG_MAX_BYTES) throw new Error('Files are over 10 MB');
     return [{ type:'application/pdf', data: await asgBase64(blob) }];
   };
+  get.ready = ()=> !!(pdf || pages.length);
+  return get;
 }
 // ---------- evaluated PDF: A4 pages drawn on canvas (same text boxes as the editor), then wrapped as a PDF ----------
 const ASG_W = 1240, ASG_H = 1754, ASG_M = 80;
