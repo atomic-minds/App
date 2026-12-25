@@ -2456,13 +2456,13 @@ function renderLiveList(box, items){
   });
 }
 
-function openVideoPlayer(v){
+function openVideoPlayer(v, preview){
   // "Continue Learning" pointer — device-local only (no Firestore write, no progress/percentage, no watch tracking).
   // Saved under the currently selected batch, so activity in one batch never overwrites another's item.
   // (Selection not resolved yet -> fall back to the class's own batchId; neither known -> save nothing
   // rather than store an item with no batch.)
   const learnBatchId = STUDENT_SELECTED_BATCH_ID || (v && v.batchId);
-  if(CURRENT_USER && v && v.id && learnBatchId){
+  if(!preview && CURRENT_USER && v && v.id && learnBatchId){
     tmsLsSet(learnKey(CURRENT_USER.uid, learnBatchId), { type:'recordedClass', batchId:learnBatchId, id:v.id, title:v.title||'', subject:v.subject||'', savedAt:Date.now() });
   }
   const overlay = el(`
@@ -2475,7 +2475,7 @@ function openVideoPlayer(v){
         <div style="aspect-ratio:16/9;background:#000">
           <iframe width="100%" height="100%" style="border:none;display:block" src="https://www.youtube.com/embed/${esc(v.ytId||'')}?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
         </div>
-        <div style="padding:12px 14px;font-size:11px;color:var(--text-dim)">Your watch time is saved automatically.</div>
+        <div style="padding:12px 14px;font-size:11px;color:var(--text-dim)">${preview ? 'Preview. Nothing is recorded.' : 'Your watch time is saved automatically.'}</div>
       </div>
     </div>`);
   document.body.appendChild(overlay);
@@ -2483,7 +2483,7 @@ function openVideoPlayer(v){
   // player is open. Elapsed session time is accumulated in memory and
   // written to watchMinutes ONCE, when the viewing session ends.
   const watchStartedAt = Date.now();
-  let watchTimeSaved = false;
+  let watchTimeSaved = !!preview;
   function saveWatchTime(){
     if(watchTimeSaved) return;
     watchTimeSaved = true;
@@ -3738,7 +3738,7 @@ function renderTestsTab(container){
   let currentFilter = 'all';
   let currentSubject = '';   // '' = All Subjects
   let currentSearch = '';
-  typeSel.addEventListener('change', ()=>{ currentFilter = typeSel.value; applyFilter(); });
+  typeSel.addEventListener('change', ()=>{ currentFilter = typeSel.value; renderSubjectOptions(); applyFilter(); });
   $('#stSearch', container).addEventListener('input', ()=>{
     currentSearch = $('#stSearch', container).value;
     applyFilter();
@@ -3792,13 +3792,16 @@ function renderTestsTab(container){
     currentFilter = 'all'; currentSubject = ''; currentSearch = '';
     $('#stSearch', container).value = '';
     typeSel.value = 'all';
+    currentSubject = ''; renderSubjectOptions();
     applyFilter();
   }
 
   function renderSubjectOptions(){
     // UI filter over the already-authorized `allTests` only.
+    const shown = uniqueSubjects(allTests.filter(t=> currentFilter === 'all' || testKind(t) === ({ regular:'regular', live:'live', practice:'practice' })[currentFilter]));
     subjectSel.innerHTML = '<option value="">All subjects</option>' +
-      uniqueSubjects(allTests).map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
+      shown.map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
+    if(!shown.some(s=>s.key===currentSubject)) currentSubject = '';
     subjectSel.value = currentSubject;
   }
 

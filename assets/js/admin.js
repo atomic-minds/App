@@ -1085,8 +1085,18 @@ function openContentEditSheet(cfg, item){
   });
 }
 
+// Admin preview of a live class: the details and the link, nothing is written.
+function viewLiveClass(lc){
+  const box = el(`<div class="overlay open"><div class="sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+    <div class="item-title">${esc(lc.title || 'Untitled')}</div><div class="item-meta">${[lc.subject, lc.date, lc.time].filter(Boolean).map(esc).join(' · ')}</div>
+    <button class="btn btn-primary" style="margin-top:14px">Open Meet link</button></div></div>`);
+  document.body.appendChild(box);
+  $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  $('.btn-primary', box).addEventListener('click', ()=> lc.meetLink ? window.open(lc.meetLink, '_blank') : toast('Meet link not set yet.'));
+}
+
 const VIDEO_CFG = {
-  col: 'videos', noun: 'class', nouns: 'classes', emptyIcon: '🎬', emptyText: 'No recorded classes published yet.',
+  col: 'videos', view: v=> v.ytId ? openVideoPlayer(v, true) : toast('No video link'), noun: 'class', nouns: 'classes', emptyIcon: '🎬', emptyText: 'No recorded classes published yet.',
   icon: v=> '▶️',
   meta: v=> [v.subject, v.classNo ? 'Class ' + v.classNo : '', v.chapter, v.duration].filter(Boolean).join(' · '),
   editFields: v=> [
@@ -1103,7 +1113,7 @@ const VIDEO_CFG = {
   extraMenu: ()=> []
 };
 const LIVE_CFG = {
-  col: 'liveClasses', noun: 'live class', nouns: 'live classes', emptyIcon: '📅', emptyText: 'No live classes scheduled yet.',
+  col: 'liveClasses', view: viewLiveClass, noun: 'live class', nouns: 'live classes', emptyIcon: '📅', emptyText: 'No live classes scheduled yet.',
   icon: lc=> lc.status === 'live' ? icon('live',22,'ic-live') : lc.status === 'ended' ? '✅' : '📅',
   meta: lc=> [lc.subject, lc.date, lc.time].filter(Boolean).join(' · '),
   badges: lc=> `<span class="badge ${lc.status === 'live' ? 'badge-live' : 'badge-muted'}">${esc(lc.status || 'upcoming')}</span>`,
@@ -1123,7 +1133,7 @@ const LIVE_CFG = {
   ]
 };
 const NOTE_CFG = {
-  col: 'notes', noun: 'note', nouns: 'notes', emptyIcon: '📄', emptyText: 'No notes or worksheets published yet.',
+  col: 'notes', view: n=> n.driveId ? openPdfViewer(n) : toast('File link not set yet.'), noun: 'note', nouns: 'notes', emptyIcon: '📄', emptyText: 'No notes or worksheets published yet.',
   icon: n=> n.fileType === 'assignment' ? '📝' : n.downloadable ? '📥' : '🔒',
   meta: n=> n.subject || '',
   badges: n=> `<span class="badge ${n.downloadable ? 'badge-free' : 'badge-paid'}">${n.downloadable ? 'Downloadable' : 'View-only'}</span>${n.fileType === 'assignment' ? '<span class="badge badge-accent">Worksheet</span>' : ''}`,
@@ -1198,6 +1208,7 @@ function renderPublishedContentSection(container, cfg){
       <div class="item-actions">
         <button class="btn-sm btn-ghost" data-act="edit" type="button">${icon('edit',15)}<span>Edit</span></button>
         <button class="btn-sm ${off ? 'btn-success' : 'btn-warning'}" data-act="toggle" type="button">${icon(off ? 'check' : 'ban',15)}<span>${off ? 'Activate' : 'Deactivate'}</span></button>
+        ${cfg.view ? '<button class="btn-sm btn-ghost" data-act="view" type="button">View</button>' : ''}
         <button class="batch-menu-btn" data-act="menu" type="button" aria-label="Actions">⋮</button>
       </div>
     </div>`);
@@ -1212,6 +1223,7 @@ function renderPublishedContentSection(container, cfg){
         }catch(e){ console.error(e); toast('Could not update — check your connection.'); b.disabled = false; }
         return;
       }
+      if(act === 'view'){ cfg.view(it); return; }
       openActionMenu(it.title, cfg.extraMenu(it).concat([{ key:'del', label:'Delete', icon:'trash', danger:true }]), async key=>{
         if(key === 'del'){
           if(!await confirmDelete()) return;
@@ -1493,7 +1505,8 @@ function renderPublishedTestsSection(container, getTests, opts){
     batchSel.value = ADMIN_CONTENT_BATCH;
 
     const subjSel = $('#ptSubject', selRow), curS = subjSel.value;
-    const subjects = uniqueSubjects(tests);
+    const pickB = $('#ptBatch', selRow).value, pickT = $('#ptType', selRow2).value;
+    const subjects = uniqueSubjects(tests.filter(t=> (!pickB || t.batchId === pickB) && (!pickT || testKind(t) === pickT)));
     subjSel.innerHTML = '<option value="">All Subjects</option>' + subjects.map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
     if(subjects.some(s=>s.key===curS)) subjSel.value = curS;
   }
@@ -1566,6 +1579,7 @@ function renderPublishedTestsSection(container, getTests, opts){
           ${Array.isArray(t.questions) && t.questions.length ? `
           <button class="btn-sm btn-ghost" data-act="edit">${icon('edit',15)}<span>Edit</span></button>` : ''}
           <button class="btn-sm ${t.active===false?'btn-success':'btn-warning'}" data-act="toggle">${icon(t.active===false?'check':'ban',15)}<span>${t.active===false?'Activate':'Deactivate'}</span></button>
+          ${Array.isArray(t.questions) && t.questions.length ? '<button class="btn-sm btn-ghost" data-act="view">View</button>' : ''}
           <button class="batch-menu-btn" data-act="menu" type="button" aria-label="Actions">⋮</button>
         </div>
       </div>`);
@@ -1586,6 +1600,10 @@ function renderPublishedTestsSection(container, getTests, opts){
           catch(e){ console.error(e); toast('Could not delete — check your connection.'); b.disabled = false; }
         }
         else if(act==='edit'){ openEditTestSheet(t, { duplicate:false }); }
+        else if(act==='view'){
+          openTestPreview({ title:t.title, subject:t.subject, questions:t.questions, meta:{ correctMark:Number(t.marksPerQuestion)||0,
+            wrongMark:Number(t.negativeMarksPerQuestion)||0, duration:Number(t.durationMinutes)||0, answerButtonLayout:t.answerButtonLayout, perQuestionSeconds:Number(t.perQuestionSeconds)||0 } });
+        }
         else if(act==='dup'){ openEditTestSheet(t, { duplicate:true }); }
         else if(act==='resume'){ await runResumeCorrection(t.id); }
         else if(act==='toggle'){
@@ -1646,7 +1664,8 @@ function drawResultsSection(container, getTests){
     if(batches.some(b=>b.id===curB)) batchSel.value = curB;
 
     const subjSel = $('#rsSubject', selRow), curS = subjSel.value;
-    const subjects = uniqueSubjects(tests);
+    const pickB = $('#rsBatch', selRow).value;
+    const subjects = uniqueSubjects(tests.filter(t=> !pickB || t.batchId === pickB));
     subjSel.innerHTML = '<option value="">All Subjects</option>' + subjects.map(s=>`<option value="${esc(s.key)}">${esc(s.label)}</option>`).join('');
     if(subjects.some(s=>s.key===curS)) subjSel.value = curS;
   }
@@ -4356,28 +4375,41 @@ async function renderAsgList(body, results){
   }
   const dropSubs = async keys=>{ for(const k of keys) await subsCol.doc(k).delete(); };
   function paint(){
+    // subjects offered = those present under the other chosen filters
+    const [bSel, sSel, tSel] = sels, pool = results ? subs.map(x=> asg.find(a=> a.id === x.assignmentId)).filter(Boolean) : asg;
+    const found = uniqueSubjects(pool.filter(a=> (!bSel.value || a.batchId === bSel.value) && (results || !tSel.value || a.mode === tSel.value))), was = sSel.value;
+    sSel.innerHTML = '<option value="">All subjects</option>' + found.map(x=> `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join('');
+    sSel.value = found.some(x=> x.key === was) ? was : '';
     const q = find.value.trim().toLowerCase(), v = sels.map(x=> x.value);
     list.innerHTML = '';
     if(results){
       shown = subs.map(x=> ({ x, a: asg.find(a=> a.id === x.assignmentId), n: names[x.studentId] || 'Student' }))
-        .filter(r=> r.a && (!v[0] || r.a.batchId === v[0]) && (!v[1] || r.a.subject === v[1]) && (!v[2] || r.x.status === v[2]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
+        .filter(r=> r.a && (!v[0] || r.a.batchId === v[0]) && (!v[1] || normalizeSubjectKey(r.a.subject) === v[1]) && (!v[2] || r.x.status === v[2]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
       shown.forEach(r=>{
         const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
-          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.status==='writing' ? 'Not submitted' : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span></div></div>
+          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.status==='writing' ? 'Not submitted' : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span>${r.x.reopened && r.x.status !== 'writing' ? '<span class="badge badge-paid">Late</span>' : ''}</div></div>
           <button class="btn-sm btn-ghost">Open</button><button class="btn-sm btn-danger" aria-label="Delete">${icon('trash',16)}</button></div>`);
         const [open, del] = $all('button', card);
         if(r.x.status === 'writing'){
           const ends = asgEnds(r.a, r.x), late = ends && Date.now() > ends.upload;
-          open.textContent = r.x.reopened ? 'Upload allowed' : 'Allow upload'; open.disabled = !late;
-          open.addEventListener('click', ()=> db.collection('submissions').doc(r.x.key).update({ reopened:true })
-            .then(()=>{ r.x.reopened = true; open.textContent = 'Upload allowed'; open.disabled = true; toast('Upload allowed'); })
-            .catch(e=>{ console.error(e); toast('Couldn’t allow upload'); }));
+          const label = e=>{
+            const active = e && e.late && Date.now() <= e.upload;
+            open.textContent = active ? 'Allowed till ' + asgClock(e.upload) : r.x.reopened ? 'Allow again' : 'Allow upload';
+            open.disabled = !e || Date.now() <= e.upload;
+          };
+          label(ends);
+          open.addEventListener('click', ()=>{
+            open.disabled = true;
+            db.collection('submissions').doc(r.x.key).update({ reopened:true, reopenedAt: firebase.firestore.FieldValue.serverTimestamp() })
+              .then(()=>{ r.x.reopened = true; r.x.reopenedAt = firebase.firestore.Timestamp.now(); label(asgEnds(r.a, r.x)); toast(`Upload allowed for ${ASG_LATE_MIN} minutes`); })
+              .catch(e=>{ console.error(e); open.disabled = false; toast('Couldn’t allow upload'); });
+          });
         } else open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
         del.addEventListener('click', ()=> remove([r.x.key], ()=> dropSubs([r.x.key])));
         list.appendChild(card);
       });
     } else {
-      shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || a.subject === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
+      shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || normalizeSubjectKey(a.subject) === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
       shown.forEach(a=>{
         const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span></div>
           <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>

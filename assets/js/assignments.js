@@ -47,10 +47,15 @@ async function asgShowFiles(node, files){
     }
   }
 }
+const ASG_LATE_MIN = 30; // "Allow upload" window; keep the same number in firestore.rules and Code.gs
+const asgClock = ms=> new Date(ms).toLocaleTimeString('en-IN', { hour:'numeric', minute:'2-digit' });
 function asgEnds(a, sub){
   if(!a.writeMinutes || !sub || !sub.startedAt) return null; // 0 minutes = no timer, for either type
   const t = sub.startedAt.toMillis(), write = t + a.writeMinutes*60000;
-  return { write, upload: sub.reopened || !a.uploadMinutes ? Infinity : write + a.uploadMinutes*60000 };
+  let upload = a.uploadMinutes ? write + a.uploadMinutes*60000 : Infinity, late = false;
+  const from = sub.reopened && sub.reopenedAt ? sub.reopenedAt.toMillis() : 0;
+  if(from && from + ASG_LATE_MIN*60000 > upload){ upload = from + ASG_LATE_MIN*60000; late = true; }
+  return { write, upload, late };
 }
 function asgLeft(ms){
   const s = Math.max(0, Math.ceil(ms/1000)), h = Math.floor(s/3600);
@@ -67,17 +72,17 @@ function renderAssignmentsTab(container){
   let mode = 'timed', items = null, subs = null;
   function paint(){
     if(!items || !subs) return;
-    const picked = subject.value, subjects = [...new Set(items.filter(a=> a.active !== false && a.subject).map(a=> a.subject))].sort();
-    subject.innerHTML = '<option value="">All subjects</option>' + subjects.map(x=> `<option>${esc(x)}</option>`).join('');
-    subject.value = subjects.includes(picked) ? picked : '';
+    const picked = subject.value, subjects = uniqueSubjects(items.filter(a=> a.active !== false && a.mode === mode));
+    subject.innerHTML = '<option value="">All subjects</option>' + subjects.map(x=> `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join('');
+    subject.value = subjects.some(x=> x.key === picked) ? picked : '';
     const q = search.value.trim().toLowerCase();
-    const rows = items.filter(a=> a.active !== false && a.mode === mode && (!subject.value || a.subject === subject.value) && a.title.toLowerCase().includes(q))
+    const rows = items.filter(a=> a.active !== false && a.mode === mode && (!subject.value || normalizeSubjectKey(a.subject) === subject.value) && a.title.toLowerCase().includes(q))
       .sort((a,b)=> (b.createdAt?b.createdAt.seconds:0) - (a.createdAt?a.createdAt.seconds:0));
     list.innerHTML = rows.length ? '' : `<div class="card">${q || subject.value ? 'Nothing matches.' : 'No assignments yet.'}</div>`;
     rows.forEach(a=>{
       const s = subs[a.id], done = s && s.status !== 'writing';
       const ends = asgEnds(a, s), over = !done && ends && Date.now() > ends.upload;
-      const state = !done ? (over ? '<span class="badge badge-live">Time over</span>' : '')
+      const state = !done ? (over ? '<span class="badge badge-live">Time over</span>' : ends && ends.late ? `<span class="badge badge-paid">Late upload till ${asgClock(ends.upload)}</span>` : '')
         : s.status === 'published' ? `<span class="badge badge-free">${s.marks}/${a.totalMarks}</span>` : s.stage === 'checking' ? '<span class="badge badge-paid">Under Evaluation</span>' : s.linesDone || s.sirLines ? '<span class="badge badge-free">Submitted</span>' : '<span class="badge badge-paid">Draw lines</span>';
       const label = done ? 'View' : over ? '' : s ? 'Continue' : 'Start';
       const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(a.title)}</div>
@@ -102,22 +107,26 @@ function renderAssignmentsTab(container){
   }).catch(fail);
 }
 
-// Shown before the first start only: nothing is written (and no clock runs) until the button here is tapped.
+// Shown before the first start only: nothing is written (and no clock runs) until the button here is tapped. Same layout as the MCQ intro.
 function openAsgStart(a, uid){
-  const test = a.mode === 'timed';
-  const time = !a.writeMinutes ? 'No time limit' : `${a.writeMinutes} min writing` + (a.uploadMinutes ? ` · ${a.uploadMinutes} min upload` : '');
-  const tips = ['Keep paper and a pen ready.', 'Write the question number beside each answer.',
-    a.writeMinutes ? 'The clock starts when you tap the button below and does not pause.' : 'Take your time. You can come back with Continue.',
-    a.writeMinutes && a.uploadMinutes ? 'Upload one PDF or clear photos before upload time ends.' : 'Upload one PDF or clear photos.',
-    'Then draw a line where each answer starts.'];
-  const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
-    <div class="asg-title asg-intro-title">${esc(a.title)}</div>
-    <div class="asg-intro"><div>${esc(a.subject)} · ${a.totalMarks} marks${a.questionCount ? ` · ${a.questionCount} questions` : ''}</div><b>${time}</b></div>
-    <div class="asg-intro"><b>Instructions</b><ul>${tips.map(t=> `<li>${t}</li>`).join('')}</ul></div>
-    <button class="btn btn-primary">${test ? 'Start Test' : 'Start Practice'}</button></div></div>`);
+  const test = a.mode === 'timed', kind = test ? 'Test' : 'Practice';
+  const ic = d=> `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const tips = ['Keep paper and a pen ready.', 'Write the question number clearly beside each answer.',
+    a.writeMinutes ? `You have ${a.writeMinutes} minutes to write. The clock does not pause.` : 'There is no time limit.',
+    a.writeMinutes && a.uploadMinutes ? `Then upload one PDF or clear photos within ${a.uploadMinutes} minutes.` : 'Upload one PDF or clear photos.',
+    'After uploading, draw a line where each answer starts.', 'If you leave before submitting, tap Continue to return.'];
+  const box = el(`<div class="overlay open asg-start"><div class="st-page">
+    <div class="st-bar"><button class="btn btn-ghost btn-sm" id="closeTest">${icon('close',15)}<span>Close</span></button><b>${esc(a.title)}</b></div>
+    <div class="st-body"><h2>${esc(a.title)}</h2><span class="st-pill">${kind}</span>
+      <div class="st-panel st-stats"><div class="st-row"><span>${ic('<path d="M3 5h6a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h7z"/>')}${esc(a.subject)}</span>
+        ${a.questionCount ? `<span>${ic('<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/>')}${a.questionCount} Questions</span>` : ''}
+        <span>${ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}${a.writeMinutes ? a.writeMinutes + ' min' : 'No limit'}</span></div>
+        <div class="st-marks">${ic('<path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6L3.2 9.400l6.1-.8z"/>')}Full Marks: ${a.totalMarks}</div></div>
+      <div class="st-panel"><div class="st-head">${ic('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>')}Instructions</div><ul>${tips.map(t=> `<li>${t}</li>`).join('')}</ul></div>
+      <button class="st-go">Start ${kind}</button></div></div></div>`);
   document.body.appendChild(box);
-  $('.sheet-close', box).addEventListener('click', ()=> box.remove());
-  $('.btn-primary', box).addEventListener('click', e=>{ e.target.disabled = true; box.remove(); openAssignment(a, null, uid); });
+  $('#closeTest', box).addEventListener('click', ()=> box.remove());
+  $('.st-go', box).addEventListener('click', e=>{ e.target.disabled = true; box.remove(); openAssignment(a, null, uid); });
 }
 
 async function openAssignment(a, sub, uid){
@@ -145,7 +154,7 @@ async function openAssignment(a, sub, uid){
     function tick(){
       if(!box.isConnected) return clearInterval(timer);
       const now = Date.now(), writing = now < ends.write, bar = $('.asg-timer', box);
-      $('span', bar).textContent = writing ? 'Writing time left' : now < ends.upload ? 'Stop writing. Upload now' : 'Time is over';
+      $('span', bar).textContent = writing ? 'Writing time left' : now >= ends.upload ? 'Time is over' : ends.late ? `Sir has allowed a late upload. Submit before ${asgClock(ends.upload)}` : 'Stop writing. Upload now';
       const open = !writing && ends.upload === Infinity;
       if(open) $('span', bar).textContent = 'Writing time is over. Upload your answers';
       $('b', bar).textContent = open ? '' : asgLeft((writing ? ends.write : ends.upload) - now);
