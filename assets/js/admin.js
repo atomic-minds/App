@@ -4167,8 +4167,10 @@ function renderAdminCalendar(container){
 
 
 /* ---------- Assignments (create, activate) ---------- */
-function renderAsgCreate(container){
-  const root = el(`<div><div class="card asg-new"><div class="card-title">New assignment</div>
+// opts (Edit / Duplicate): { a, text, scheme, started, copy, done }
+function renderAsgCreate(container, opts){
+  const old = opts && opts.a, edit = old && !opts.copy, lock = edit && opts.started;
+  const root = el(`<div><div class="card asg-new"><div class="card-title">${edit ? 'Edit assignment' : old ? 'Duplicate assignment' : 'New assignment'}</div>
     <div class="field"><label>Title</label><input id="aTitle"></div>
     <div class="field"><label>Subject</label><input id="aSubject"></div>
     <div class="field half"><label>Batch</label><select id="aBatch"><option value="${GENERAL_BATCH_ID}">Free Demo</option></select></div>
@@ -4179,6 +4181,7 @@ function renderAsgCreate(container){
     <div class="field half"><label>Number of questions</label><input id="aCount" type="number" min="1"></div>
     <div class="field"><label><button type="button" class="asg-help" aria-label="Question format">ⓘ</button> Questions (maths in $…$, chemistry in $\\ce{…}$)</label><textarea id="aPaper" rows="8"></textarea></div>
     <button type="button" class="btn-sm btn-ghost" id="aPrev">Preview</button><div class="asg-paper" id="aView"></div>
+    <div class="field"><label>Marking scheme (optional, only you and AI check)</label><textarea id="aScheme" rows="4"></textarea></div>
     <label class="asg-pick"><input type="file" id="aFiles" accept="application/pdf,image/*" multiple><b>Add question PDF or images</b><span>Optional, up to 10 MB</span></label>
     <label class="asg-pick"><input type="file" id="aKey" accept="application/pdf,image/*" multiple><b>Add model answers for AI check</b><span>Optional. Only you see it; used for every student.</span></label>
     <label class="asg-check"><input type="checkbox" id="aPdf"> Students can download their PDF</label>
@@ -4191,7 +4194,7 @@ function renderAsgCreate(container){
   // question count follows the highest question number until the teacher types one
   const count = $('#aCount', root);
   count.addEventListener('input', ()=>{ count.dataset.own = count.value; });
-  $('#aQuestions', root).addEventListener('input', e=>{
+  $('#aPaper', root).addEventListener('input', e=>{
     const nums = Array.from(e.target.value.matchAll(/^\s*(\d+)[.)]\s/gm), m=> +m[1]);
     if(!count.dataset.own) count.value = nums.length ? Math.max(...nums) : '';
   });
@@ -4199,32 +4202,74 @@ function renderAsgCreate(container){
   $('#aKey', root).addEventListener('change', e=>{ $('#aKey + b + span', root).textContent = Array.from(e.target.files).map(f=> f.name).join(', '); });
   $('#aFiles', root).addEventListener('change', e=>{ $('#aFiles + b + span', root).textContent = Array.from(e.target.files).map(f=>f.name).join(', '); });
   const save = $('#aSave', root);
+  if(old){
+    const set = (id, x)=>{ $('#'+id, root).value = x == null ? '' : x; };
+    set('aTitle', opts.copy ? old.title + ' (copy)' : old.title); set('aSubject', old.subject); set('aMode', old.mode);
+    set('aWrite', old.writeMinutes); set('aUpload', old.uploadMinutes); set('aMarks', old.totalMarks); set('aCount', old.questionCount || '');
+    count.dataset.own = count.value; set('aPaper', opts.text); set('aScheme', opts.scheme);
+    $('#aPdf', root).checked = !!old.allowPdfDownload;
+    const batchSel = $('#aBatch', root);
+    batchSel.appendChild(el(`<option value="${esc(old.batchId)}" data-now>Current batch</option>`)); batchSel.value = old.batchId;
+    db.collection('batches').get().then(()=>{ const now = $('[data-now]', batchSel), real = $all('option', batchSel).find(o=> o !== now && o.value === old.batchId); if(real){ now.remove(); batchSel.value = old.batchId; } });
+    if(lock){
+      ['aBatch','aMode','aMarks','aCount'].forEach(id=> $('#'+id, root).disabled = true);
+      $('.card-title', root).after(el('<div class="asg-note">Students have started: batch, type, marks and question count are locked, and time can only increase.</div>'));
+    }
+    $('#aFiles + b', root).textContent = edit ? 'Replace question files' : 'New question files';
+    $('#aFiles + b + span', root).textContent = 'Optional. Leave empty to keep the current ones.';
+    $('#aKey + b', root).textContent = edit ? 'Replace model answer files' : 'Add model answer files';
+    $('#aKey + b + span', root).textContent = edit ? 'Optional. Leave empty to keep the current ones.' : 'Model answer files are not copied.';
+    save.textContent = edit ? 'Save changes' : 'Save copy';
+  }
   save.addEventListener('click', async ()=>{
     const write = +v('aWrite'), upload = +v('aUpload'), marks = +v('aMarks');
-    if(!v('aTitle') || (!v('aPaper') && !$('#aFiles', root).files.length) || !(marks>0) || !(write>=0) || !(upload>=0)) return toast('Fill all the fields');
+    if(!v('aTitle') || (!v('aPaper') && !$('#aFiles', root).files.length && !old) || !(marks>0) || !(write>=0) || !(upload>=0)) return toast('Fill all the fields');
     save.disabled = true;
     try{
+      if(edit){
+        const started = !(await db.collection('submissions').where('assignmentId','==',old.id).limit(1).get()).empty;
+        const longer = (now, was)=> now === 0 || (was !== 0 && now >= was);
+        if(started && !(longer(write, old.writeMinutes) && longer(upload, old.uploadMinutes))){ save.disabled = false; return toast('Time can only increase'); }
+        if(started && (marks !== old.totalMarks || (parseInt(v('aCount'),10) || 0) !== (old.questionCount || 0) || v('aMode') !== old.mode || v('aBatch') !== old.batchId)){ save.disabled = false; return toast('A student just started. Reopen'); }
+        const ref = col.doc(old.id), batch = db.batch(), input = $('#aFiles', root), keyInput = $('#aKey', root);
+        batch.update(ref, { title:v('aTitle'), subject:v('aSubject'), batchId:v('aBatch'), mode:v('aMode'), writeMinutes:write,
+          uploadMinutes:upload, totalMarks:marks, questionCount:parseInt(v('aCount'),10) || 0, allowPdfDownload:$('#aPdf', root).checked });
+        batch.set(ref.collection('paper').doc('main'), { text:v('aPaper') }, { merge:true });
+        batch.set(ref.collection('private').doc('key'), { text:v('aScheme') }, { merge:true });
+        await batch.commit();
+        if(input.files.length){
+          const out = await asgCall({ action:'putpaper', assignmentId:old.id, files: await asgEncode(input) });
+          await ref.collection('paper').doc('main').update({ files:out.files });
+        }
+        if(keyInput.files.length) await asgCall({ action:'putkey', assignmentId:old.id, files: await asgEncode(keyInput) });
+        toast('Changes saved'); return opts.done();
+      }
+      // a copy re-uploads the question files, so deleting the original never breaks it
+      let copied = null;
+      if(old && !$('#aFiles', root).files.length && opts.hasFiles) copied = (await asgCall({ action:'getpaper', assignmentId:old.id })).files;
       const ref = col.doc(), batch = db.batch();
       batch.set(ref, { title:v('aTitle'), subject:v('aSubject'), batchId:v('aBatch'), mode:v('aMode'), writeMinutes:write,
         uploadMinutes:upload, totalMarks:marks, questionCount:parseInt(v('aCount'),10) || 0, allowPdfDownload:$('#aPdf', root).checked, active:false,
         createdAt: firebase.firestore.FieldValue.serverTimestamp() });
       batch.set(ref.collection('paper').doc('main'), { text:v('aPaper') });
+      if(v('aScheme')) batch.set(ref.collection('private').doc('key'), { text:v('aScheme') });
       await batch.commit();
       const input = $('#aFiles', root);
-      if(input.files.length){
+      if(input.files.length || copied){
         try{
-          const out = await asgCall({ action:'putpaper', assignmentId:ref.id, files: await asgEncode(input) });
+          const out = await asgCall({ action:'putpaper', assignmentId:ref.id, files: copied || await asgEncode(input) });
           await ref.collection('paper').doc('main').update({ files:out.files });
           input.value = '';
         }catch(e){ await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
       }
-      const keyInput = document.getElementById('aKey');
+      const keyInput = $('#aKey', root);
       if(keyInput.files.length){
         try{ await asgCall({ action:'putkey', assignmentId:ref.id, files: await asgEncode(keyInput) }); keyInput.value = ''; }
         catch(e){ console.error(e); toast('Model answers not uploaded'); }
       }
       $('#aTitle', root).value = $('#aPaper', root).value = '';
       toast('Saved. Activate it');
+      if(opts) return opts.done();
     }catch(e){ console.error(e); toast('Couldn’t save: ' + e.message); }
     save.disabled = false;
   });
@@ -4241,6 +4286,45 @@ function renderAdminAssignments(container){
   };
   $('.tab-filter', root).addEventListener('click', e=>{ const b = e.target.closest('button'); if(b) show(b.dataset.t); });
   show('published');
+}
+
+// Read-only view of a published assignment: settings, question paper and marking scheme.
+async function viewAssignment(a, batch){
+  const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+    <div class="asg-title asg-intro-title">${esc(a.title)}</div>
+    <div class="asg-intro"><div>${[a.subject, batch, a.mode==='timed' ? 'Tests' : 'Practice'].filter(Boolean).map(esc).join(' · ')}</div>
+    <b>${a.totalMarks} marks${a.questionCount ? ` · ${a.questionCount} questions` : ''} · ${a.writeMinutes ? `${a.writeMinutes} min writing, ${a.uploadMinutes ? a.uploadMinutes + ' min upload' : 'no upload limit'}` : 'no time limit'}</b></div>
+    <div class="asg-view"><div class="spinner"></div></div></div></div>`);
+  document.body.appendChild(box);
+  $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  const host = $('.asg-view', box), ref = db.collection('assignments').doc(a.id);
+  try{
+    const [paper, key] = await Promise.all([ref.collection('paper').doc('main').get(), ref.collection('private').doc('key').get()]);
+    const p = paper.data() || {}, scheme = (key.data() || {}).text;
+    host.innerHTML = `<div class="card-title">Question paper</div><div class="asg-paper">${asgPaperHtml(p.text || '')}<div class="asg-files"></div></div>
+      <div class="card-title">Marking scheme</div><div class="asg-paper asg-scheme">${scheme ? asgPaperHtml(scheme) : 'No typed marking scheme.'}</div>`;
+    $all('.asg-paper', host).forEach(asgMath);
+    if(p.files && p.files.length){
+      const holder = $('.asg-files', host); holder.textContent = 'Loading question files…';
+      asgCall({ action:'getpaper', assignmentId:a.id }).then(o=>{ holder.textContent = ''; return asgShowFiles(holder, o.files); })
+        .catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the question files.'; });
+    }
+  }catch(e){ console.error(e); host.innerHTML = '<div class="card">Couldn’t load.</div>'; }
+}
+
+// Edit or Duplicate in a full-screen sheet, using the Create form.
+async function openAsgForm(a, copy, done){
+  try{
+    const ref = db.collection('assignments').doc(a.id);
+    const [fresh, paper, key, sub] = await Promise.all([ref.get(), ref.collection('paper').doc('main').get(),
+      ref.collection('private').doc('key').get(), db.collection('submissions').where('assignmentId','==',a.id).limit(1).get()]);
+    const p = paper.data() || {};
+    const box = el('<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div><div></div></div></div>');
+    document.body.appendChild(box);
+    $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+    renderAsgCreate(box.firstElementChild.lastElementChild, { a:Object.assign({ id:a.id }, fresh.data()), text:p.text, hasFiles:!!(p.files && p.files.length),
+      scheme:(key.data() || {}).text, started:!sub.empty, copy, done:()=>{ box.remove(); done(); } });
+  }catch(e){ console.error(e); toast('Couldn’t open it'); }
 }
 
 async function renderAsgList(body, results){
@@ -4297,15 +4381,21 @@ async function renderAsgList(body, results){
       shown.forEach(a=>{
         const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span></div>
           <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>
-          <button class="btn-sm btn-ghost">PDF: ${a.allowPdfDownload?'On':'Off'}</button><button class="btn-sm btn-danger">Delete</button></div></div>`);
-        const [act, pdf, del] = $all('button', card);
+          <button class="btn-sm btn-ghost">View</button><button class="batch-menu-btn" aria-label="More">⋮</button></div></div>`);
+        const [act, view, more] = $all('button', card);
         const flip = f=> col.doc(a.id).update({ [f]: !a[f] }).then(reload).catch(()=> toast('Couldn’t update'));
         act.addEventListener('click', ()=> flip('active'));
-        pdf.addEventListener('click', ()=> flip('allowPdfDownload'));
-        del.addEventListener('click', ()=>{
+        view.addEventListener('click', ()=> viewAssignment(a, batches[a.batchId] || ''));
+        const del = ()=>{
           const keys = subs.map(x=> x.key).filter(k=> k.endsWith('_' + a.id));
           remove([...keys, 'Q_' + a.id, 'K_' + a.id], async ()=>{ await dropSubs(keys); await col.doc(a.id).collection('paper').doc('main').delete(); await col.doc(a.id).collection('private').doc('key').delete(); await col.doc(a.id).delete(); });
-        });
+        };
+        more.addEventListener('click', ()=> openActionMenu(a.title, [
+          { key:'edit', label:'Edit', iconHtml:icon('edit',16) },
+          { key:'copy', label:'Duplicate' },
+          { key:'pdf', label:'Student PDF download: ' + (a.allowPdfDownload ? 'On' : 'Off') },
+          { key:'del', label:'Delete', iconHtml:icon('trash',16), danger:true }
+        ], k=> k === 'edit' || k === 'copy' ? openAsgForm(a, k === 'copy', reload) : k === 'pdf' ? flip('allowPdfDownload') : del()));
         list.appendChild(card);
       });
     }

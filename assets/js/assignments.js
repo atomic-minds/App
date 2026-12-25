@@ -84,7 +84,7 @@ function renderAssignmentsTab(container){
         <div class="asg-meta"><span>${esc(a.subject)}</span><span>${a.totalMarks} marks</span>${a.writeMinutes ? `<span>${a.writeMinutes} min</span>` : ''}${state}</div></div>
         ${label ? `<button class="btn-sm ${done?'btn-ghost':'asg-go'}">${label}</button>` : ''}</div>`);
       const b = $('button', card);
-      if(b) b.addEventListener('click', ()=> done ? openCopy(a, s, uid + '_' + a.id) : openAssignment(a, s, uid));
+      if(b) b.addEventListener('click', ()=> done ? openCopy(a, s, uid + '_' + a.id) : s ? openAssignment(a, s, uid) : openAsgStart(a, uid));
       list.appendChild(card);
     });
   }
@@ -100,6 +100,24 @@ function renderAssignmentsTab(container){
     if(!root.isConnected) return;
     trackUnsub(listenContentByBatchIds('assignments', selectedContentIds(ids), {field:'active', value:true}, x=>{ items = x; paint(); }, fail));
   }).catch(fail);
+}
+
+// Shown before the first start only: nothing is written (and no clock runs) until the button here is tapped.
+function openAsgStart(a, uid){
+  const test = a.mode === 'timed';
+  const time = !a.writeMinutes ? 'No time limit' : `${a.writeMinutes} min writing` + (a.uploadMinutes ? ` · ${a.uploadMinutes} min upload` : '');
+  const tips = ['Keep paper and a pen ready.', 'Write the question number beside each answer.',
+    a.writeMinutes ? 'The clock starts when you tap the button below and does not pause.' : 'Take your time. You can come back with Continue.',
+    a.writeMinutes && a.uploadMinutes ? 'Upload one PDF or clear photos before upload time ends.' : 'Upload one PDF or clear photos.',
+    'Then draw a line where each answer starts.'];
+  const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+    <div class="asg-title asg-intro-title">${esc(a.title)}</div>
+    <div class="asg-intro"><div>${esc(a.subject)} · ${a.totalMarks} marks${a.questionCount ? ` · ${a.questionCount} questions` : ''}</div><b>${time}</b></div>
+    <div class="asg-intro"><b>Instructions</b><ul>${tips.map(t=> `<li>${t}</li>`).join('')}</ul></div>
+    <button class="btn btn-primary">${test ? 'Start Test' : 'Start Practice'}</button></div></div>`);
+  document.body.appendChild(box);
+  $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  $('.btn-primary', box).addEventListener('click', e=>{ e.target.disabled = true; box.remove(); openAssignment(a, null, uid); });
 }
 
 async function openAssignment(a, sub, uid){
@@ -718,7 +736,7 @@ function asgReportPages(d){
   };
   page();
   [['Student Name', d.student], ['Assignment', d.title], ['Subject', d.subject || '—']].forEach((r,i)=>{ say(r[0], ASG_M, y+28+i*40, 24, 700, P); say(': ' + r[1], ASG_M+200, y+28+i*40, 24); });
-  [['Submitted On', d.date || '—'], ['Evaluated On', new Date().toLocaleDateString('en-IN')]].forEach((r,i)=>{ say(r[0], 760, y+28+i*40, 23, 700, P); say(': ' + r[1], 940, y+28+i*40, 23); });
+  [['Submitted On', d.date || '—'], ['Evaluated On', new Date().toLocaleDateString('en-IN')], ['Time Taken', d.timeTaken || '—']].forEach((r,i)=>{ say(r[0], 760, y+28+i*40, 23, 700, P); say(': ' + r[1], 940, y+28+i*40, 23); });
   y += 140;
   const lost = Math.round((d.total - d.marks)*100)/100;
   box(ASG_M, y, W, 140, LAV);
@@ -841,6 +859,15 @@ function asgFlags(q, total){
   });
   return out;
 }
+/* Start of the assignment to submission (includes upload time). A reopened copy has no meaningful duration. */
+function asgTimeTaken(sub){
+  if(sub.reopened) return 'Late upload';
+  const from = sub.startedAt && sub.startedAt.seconds, to = asgStamp(sub);
+  if(!from || !to) return '';
+  const m = Math.max(1, Math.round((to - from)/60)), h = Math.floor(m/60), d = Math.floor(h/24);
+  return d ? `${d} d ${h%24} h` : h ? `${h} h ${m%60} min` : `${m} min`;
+}
+
 async function asgPreviewPdf(box, a, sub, student, publish){
   const m = $('.asg-mark', box).value, q = box.aiQuestions || [];
   if(!box.asg) return toast('Wait for the copy to load');
@@ -851,7 +878,7 @@ async function asgPreviewPdf(box, a, sub, student, publish){
   const logo = new Image(); logo.src = 'assets/img/logo.png';
   await logo.decode().catch(()=>{});
   const sec = asgStamp(sub);
-  const jpegs = asgReportPages({ title:a.title, subject:a.subject, student, date: sec ? new Date(sec*1000).toLocaleDateString('en-IN') : '', marks:+m, total:a.totalMarks,
+  const jpegs = asgReportPages({ title:a.title, subject:a.subject, student, date: sec ? new Date(sec*1000).toLocaleDateString('en-IN') : '', timeTaken: asgTimeTaken(sub), marks:+m, total:a.totalMarks,
     questions:q, observation:box.aiOverall || asgObservation($('.asg-comment', box).value.trim(), q), ink:box.asg.ink, sheets:box.asg.sheets(), vbW:box.asg.vbW, logo: logo.naturalWidth ? logo : null }).map(c=> c.toDataURL('image/jpeg', 0.88));
   const url = URL.createObjectURL(asgPdf(jpegs));
   const view = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
