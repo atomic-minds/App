@@ -66,10 +66,14 @@ function openAdminDrawer(){
 function renderAdminHome(container){
   container.appendChild(el(`
     <div class="home-welcome">
-      <div class="hw-title">Welcome, Admin 👋</div>
+      <div class="hw-title">Welcome, Admin </div>
       <div class="hw-sub">${BRAND.name} control panel</div>
     </div>
   `));
+  db.collection('submissions').where('status','==','submitted').get().then(q=>{
+    const tile = $('[data-t="assignments"]', container);
+    if(tile && q.size) tile.appendChild(el(`<span class="badge badge-paid">${q.size} to check</span>`));
+  }).catch(e=> console.error(e));
   const grid = el(`
     <div class="home-grid">
       <button class="home-tile" data-t="students"><span class="ht-icon">${icon('users',22)}</span><span class="ht-label">Students</span></button>
@@ -120,14 +124,14 @@ function drawBatchJoinRequests(container){
     const items = []; snap.forEach(d=> items.push({id:d.id, ...d.data()}));
     items.sort((a,b)=> (a.status==='pending'?0:1) - (b.status==='pending'?0:1));
     listBox.innerHTML = '';
-    if(!items.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">📚</div>No batch join requests yet.</div>`)); return; }
+    if(!items.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">${icon('layers',15,'ic-k')}</div>No batch join requests yet.</div>`)); return; }
     items.forEach(r=>{
-      const badge = r.status==='pending' ? '<span class="badge badge-accent">⏳ Pending</span>'
-        : r.status==='approved' ? '<span class="badge badge-free">✅ Approved</span>'
+      const badge = r.status==='pending' ? "<span class=\"badge badge-accent\">"+icon('clock',15,'ic-k')+"Pending</span>"
+        : r.status==='approved' ? "<span class=\"badge badge-free\">"+icon('check',15,'ic-k')+"Approved</span>"
         : '<span class="badge badge-muted">✕ Rejected</span>';
       const card = el(`<div class="item-card">
         <div class="item-top">
-          <div class="item-icon">${r.status==='pending'?'⏳':r.status==='approved'?'✅':'✕'}</div>
+          <div class="item-icon">${r.status==='pending'?icon('clock',22):r.status==='approved'?icon('check',22):'✕'}</div>
           <div class="item-info">
             <div class="item-title">${esc(r.studentName||'Student')}</div>
             <div class="item-meta">Wants to join: ${esc(r.batchName||'Batch')} · ${fmtDate(r.requestedAt)}</div>
@@ -175,17 +179,17 @@ let ADMIN_BATCHES = []; // latest Admin → Batches snapshot (read-only cache; n
 function renderAdminBatches(container){
   container.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title">➕ Create batch</div>
+      <div class="card-title">${icon('plus',15,'ic-k')}Create batch</div>
       <div class="field"><label>Batch name</label><input id="bName" placeholder="e.g. Class 12 Physics 2026"></div>
       <div class="field"><label>Class (optional — lets students find this batch for their class)</label><input id="bClass" placeholder="e.g. 12"></div>
       <div class="field"><label>Description (optional)</label><textarea id="bDesc" placeholder="What this batch covers..."></textarea></div>
       <div class="field"><label>Default expiry for new enrollments</label></div>
       <div class="expiry-toggle" id="bExpiryToggle">
-        <button type="button" class="active" data-v="lifetime">♾ Lifetime</button>
-        <button type="button" data-v="fixed">📅 Fixed date</button>
+        <button type="button" class="active" data-v="lifetime">${icon('refresh',15,'ic-k')}Lifetime</button>
+        <button type="button" data-v="fixed">${icon('calendar',15,'ic-k')}Fixed date</button>
       </div>
       <div class="field" id="bExpiryDateField" style="display:none"><label>Default expiry date</label><input type="date" id="bExpiryDate"></div>
-      <button class="btn btn-primary" id="createBatchBtn">💾 Create batch</button>
+      <button class="btn btn-primary" id="createBatchBtn">${icon('check',15,'ic-k')}Create batch</button>
     </div>
     <div class="card-title" style="margin:14px 0 8px">All batches</div>
     <div id="batchList"><div class="spinner"></div></div>
@@ -226,7 +230,7 @@ function renderAdminBatches(container){
       enrollSnap.forEach(d=>{ const e=d.data(); if(e.status==='active') counts[e.batchId]=(counts[e.batchId]||0)+1; });
     }catch(e){ console.error(e); }
     listBox.innerHTML = '';
-    if(!batches.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">📚</div>No batches yet — create one above.</div>`)); return; }
+    if(!batches.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">${icon('layers',15,'ic-k')}</div>No batches yet — create one above.</div>`)); return; }
     batches.forEach(b=>{
       const card = el(`<div class="batch-card">
         <div class="batch-card-top">
@@ -238,8 +242,8 @@ function renderAdminBatches(container){
         </div>
         <div class="batch-meta-row">
           ${b.class?`<span class="badge badge-accent">Class ${esc(b.class)}</span>`:''}
-          <span class="badge badge-accent">👨‍🎓 ${counts[b.id]||0} enrolled</span>
-          <span class="badge badge-muted">${b.defaultExpiryType==='lifetime'?'♾ Lifetime default':'📅 Fixed default'}</span>
+          <span class="badge badge-accent">${icon('users',15,'ic-k')}${counts[b.id]||0} enrolled</span>
+          <span class="badge badge-muted">${b.defaultExpiryType==='lifetime'?'Lifetime default':'Fixed default'}</span>
         </div>
       </div>`);
       card.addEventListener('click', ()=> openBatchDetail(b));
@@ -313,12 +317,12 @@ function openBatchMenu(b){
 
 function openEditBatchSheet(batch){
   const ov = openBatchSheet(`<div class="card">
-    <div class="card-title">✏️ Edit batch</div>
+    <div class="card-title">${icon('edit',15,'ic-k')}Edit batch</div>
     <div class="field"><label>Batch name</label><input id="ebName" maxlength="${BATCH_NAME_MAX}" value="${esc(batch.name||'')}"></div>
     <div class="field"><label>Class (optional)</label><input id="ebClass" value="${esc(batch.class||'')}"></div>
     <div class="field"><label>Description (optional)</label><textarea id="ebDesc">${esc(batch.description||'')}</textarea></div>
     <div class="q-stat-preview">Renaming changes this batch only. Students, enrollments, content, results and the batch ID are not touched, so names already shown on existing content and enrollments stay as they were.</div>
-    <button class="btn btn-primary" id="ebSave">💾 Save changes</button>
+    <button class="btn btn-primary" id="ebSave">${icon('check',15,'ic-k')}Save changes</button>
   </div>`);
   const btn = $('#ebSave', ov);
   btn.addEventListener('click', async ()=>{
@@ -369,7 +373,7 @@ function openCopyBatchSheet(src){
    offered. Live classes and Calendar schedules are dated events, so they are deliberately not offered. */
 const CONTENT_COPY_FIELDS = {
   videos: ['ytId','title','subject','chapter','classNo','duration'],
-  notes:  ['title','subject','fileType','downloadable','driveId','driveLink']
+  notes:  ['title','subject','fileType','downloadable','driveId','driveLink','uploaded']
 };
 const TEST_COPY_FIELDS = ['title','subject','type','duration','questionCount','answerButtonLayout',
   'marksPerQuestion','negativeMarksPerQuestion','totalMarks','durationMinutes','perQuestionSeconds','allowPdf','shuffleQuestions'];
@@ -449,7 +453,7 @@ function openManageContentSheet(presetSourceId){
   const ov = openBatchSheet(`<div class="card">
     <div class="card-title">${icon('clipboard',16)}<span>Manage Content</span></div>
     <div class="q-stat-preview">Copy selected classes, notes and tests from one batch to another. Each copy is independent — editing, deactivating or deleting one never changes the other. Students, enrollments, attempts and results are never copied.</div>
-    <div class="field"><label>Open this batch's content</label><div class="tab-filter" style="margin:0"><button type="button" data-go="classes">📹 Classes</button><button type="button" data-go="notes">📄 Notes</button><button type="button" data-go="tests">📋 Tests</button></div></div>
+    <div class="field"><label>Open this batch's content</label><div class="tab-filter" style="margin:0"><button type="button" data-go="classes">${icon('video',15,'ic-k')}Classes</button><button type="button" data-go="notes">${icon('file',15,'ic-k')}Notes</button><button type="button" data-go="tests">${icon('clipboard',15,'ic-k')}Tests</button></div></div>
     <div class="field"><label>Source batch</label><select id="mcSrc">${all.map(b=> optHtml(b, presetSourceId)).join('')}</select></div>
     <div class="field"><label>Destination batch</label><select id="mcDst"><option value="">Select destination…</option>${all.filter(b=> b.status !== 'archived').map(b=> optHtml(b, '')).join('')}</select></div>
     <button class="btn btn-ghost" id="mcLoad">Load content</button>
@@ -523,7 +527,7 @@ function openManageContentSheet(presetSourceId){
       if(res.notes) parts.push(res.notes + ' note' + (res.notes === 1 ? '' : 's'));
       if(res.tests) parts.push(res.tests + ' test' + (res.tests === 1 ? '' : 's'));
       body.innerHTML = '';
-      body.appendChild(el(`<div class="card"><div class="card-title">${res.failed && !parts.length ? '⚠️ Nothing was copied' : '✅ Copy finished'}</div>
+      body.appendChild(el(`<div class="card"><div class="card-title">${res.failed && !parts.length ? 'Nothing was copied' : 'Copy finished'}</div>
         <div style="font-size:13.5px;line-height:1.5">${parts.length ? 'Copied ' + esc(parts.join(', ')) + ' to ' + esc(nameOf(dstId)) + '.' : ''}</div>
         ${res.liveHidden ? `<div class="enroll-meta" style="margin-top:8px">${res.liveHidden} Live test${res.liveHidden === 1 ? ' was' : 's were'} copied hidden with no schedule — set a new schedule in Tests → Edit, then Activate.</div>` : ''}
         ${res.failed ? `<div class="auth-error" style="display:block;margin-top:10px">${res.failed} item${res.failed === 1 ? '' : 's'} could not be copied. Nothing partial was created for those — you can load the content again and retry.</div>` : ''}
@@ -537,7 +541,7 @@ function openBatchDetail(batch){
   const overlay = el(`<div class="overlay open"><div class="sheet">
     <div class="sheet-handle"></div><button class="sheet-close" id="closeBatch">✕</button><div style="clear:both"></div>
     <div class="card">
-      <div class="card-title">📚 ${esc(batch.name)}</div>
+      <div class="card-title">${icon('layers',15,'ic-k')}${esc(batch.name)}</div>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${esc(batch.description||'No description')}</div>
       <div class="row2">
         <button class="btn ${batch.status==='active'?'btn-danger':'btn-success'}" id="toggleBatchStatus">${icon(batch.status==='active'?'ban':'check',16)}<span>${batch.status==='active'?'Archive batch':'Reactivate batch'}</span></button>
@@ -545,12 +549,12 @@ function openBatchDetail(batch){
       </div>
     </div>
     <div class="card">
-      <div class="card-title">➕ Enroll a student</div>
+      <div class="card-title">${icon('plus',15,'ic-k')}Enroll a student</div>
       <div class="search-input-wrap"><span class="si">${icon('search')}</span><input type="text" id="enrollSearch" placeholder="Search student by name or phone..."></div>
       <div id="enrollSearchResults"></div>
     </div>
     <div class="card">
-      <div class="card-title">👨‍🎓 Enrolled students</div>
+      <div class="card-title">${icon('users',15,'ic-k')}Enrolled students</div>
       <div id="enrollList"><div class="spinner"></div></div>
     </div>
   </div></div>`);
@@ -649,7 +653,7 @@ function openBatchDetail(batch){
 }
 
 function renderAdminStudents(container){
-  container.appendChild(el(`<div class="search-input-wrap"><span class="si">🔍</span><input type="text" id="stuSearch" placeholder="Search by name or phone..."></div>`));
+  container.appendChild(el(`<div class="search-input-wrap"><span class="si">${icon('search',15,'ic-k')}</span><input type="text" id="stuSearch" placeholder="Search by name or phone..."></div>`));
   const listBox = el(`<div><div class="spinner"></div></div>`);
   container.appendChild(listBox);
   let all = [];
@@ -671,7 +675,7 @@ function renderAdminStudents(container){
     const q = ($('#stuSearch',container)?.value||'').toLowerCase();
     const filtered = all.filter(s=> !q || (s.fullName||'').toLowerCase().includes(q) || (s.phone||'').includes(q));
     listBox.innerHTML='';
-    if(!filtered.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">👨‍🎓</div>No students found.</div>`)); return; }
+    if(!filtered.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">${icon('users',15,'ic-k')}</div>No students found.</div>`)); return; }
     filtered.forEach(s=>{
       const initials = (s.fullName||'?').split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
       const n = batchCounts[s.id]||0;
@@ -683,7 +687,7 @@ function renderAdminStudents(container){
               <div class="item-title">${esc(s.fullName)}</div>
               <div class="item-meta">${esc(s.phone||'')}</div>
               <div class="item-badges">
-                <span class="badge ${n>0?'badge-accent':'badge-muted'}">📚 ${n>0?(n+' batch'+(n>1?'es':'')):'No batch'}</span>
+                <span class="badge ${n>0?'badge-accent':'badge-muted'}">${icon('layers',15,'ic-k')}${n>0?(n+' batch'+(n>1?'es':'')):'No batch'}</span>
                 ${s.active===false?`<span class="badge badge-muted" ${s.deactivationReason?`title="${esc(s.deactivationReason)}"`:''}>Deactivated</span>`:''}
               </div>
             </div>
@@ -747,7 +751,46 @@ async function permanentlyDeleteStudent(studentId){
   await deleteAllByQuery(db.collection(COL.upgradeRequests).where('studentId','==',studentId));
   await deleteAllByQuery(db.collection(COL.batchJoinRequests).where('studentId','==',studentId));
 
+  const copies = await db.collection('submissions').where('studentId','==',studentId).get();
+  if(!copies.empty){
+    await asgCall({ action:'delete', keys: copies.docs.map(d=> d.id) });
+    for(const d of copies.docs){ await d.ref.collection('private').doc('draft').delete(); await d.ref.delete(); }
+  }
   await db.collection(COL.students).doc(studentId).delete();
+}
+
+// In-app replacement for prompt() (input = true) and alert(). Resolves the text, or null when closed.
+function askSheet(message, input){
+  return new Promise(done=>{
+    const box = el(`<div class="overlay open"><div class="sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+      <div class="item-title">${esc(message)}</div>${input ? '<div class="field"><textarea rows="3"></textarea></div>' : ''}<button class="btn btn-primary">OK</button></div></div>`);
+    document.body.appendChild(box);
+    const close = v=>{ box.remove(); done(v); };
+    $('.sheet-close', box).addEventListener('click', ()=> close(null));
+    $('.btn-primary', box).addEventListener('click', ()=> close(input ? $('textarea', box).value : ''));
+  });
+}
+
+// Marks over time for one student, shareable with the guardian on WhatsApp.
+async function openProgress(s){
+  try{
+    const [res, subs, tests, asg] = await Promise.all([db.collection(COL.testResults).where('studentId','==',s.id).get(),
+      db.collection('submissions').where('studentId','==',s.id).get(), db.collection(COL.tests).get(), db.collection('assignments').get()]);
+    const names = q=> Object.fromEntries(q.docs.map(d=> [d.id, d.data().title])), tn = names(tests), an = {};
+    asg.forEach(d=> an[d.id] = d.data());
+    const rows = res.docs.map(d=> d.data()).map(r=> ({ t:tn[r.testId] || r.testTitle || 'Test', m:r.score, of:r.total, at:r.submittedAt }))
+      .concat(subs.docs.map(d=> d.data()).filter(x=> x.status === 'published' && an[x.assignmentId])
+        .map(x=> ({ t:an[x.assignmentId].title, m:x.marks, of:an[x.assignmentId].totalMarks, at:x.submittedAt })))
+      .sort((a,b)=> (tsToMs(b.at) || 0) - (tsToMs(a.at) || 0));
+    const day = r=> new Date(tsToMs(r.at) || 0).toLocaleDateString('en-IN', { day:'numeric', month:'short' });
+    const phone = String(s.guardianPhone || '').replace(/\D/g,'').slice(-10);
+    const text = `Atomic Minds: progress of ${s.fullName || s.name || 'your child'}\n` + rows.slice(0,15).map(r=> `${day(r)} - ${r.t}: ${r.m}/${r.of}`).join('\n');
+    const box = el(`<div class="overlay open"><div class="sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
+      <div class="card-title">Progress</div>${rows.map(r=> `<div class="prog-row"><span>${esc(r.t)}<small>${day(r)}</small></span><b>${r.m}/${r.of}</b></div>`).join('') || '<div class="item-meta">No marks yet.</div>'}
+      ${rows.length && phone.length === 10 ? `<a class="btn btn-primary" style="display:block;text-align:center;text-decoration:none;margin-top:12px" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(text)}">Share with guardian on WhatsApp</a>` : ''}</div></div>`);
+    document.body.appendChild(box);
+    $('.sheet-close', box).addEventListener('click', ()=> box.remove());
+  }catch(e){ console.error(e); toast('Could not load progress'); }
 }
 
 function openStudentDetail(s){
@@ -767,7 +810,8 @@ function openStudentDetail(s){
       <div class="field"><label>Address</label><textarea id="sdAddress" placeholder="House/street, area" disabled>${esc(s.address||'')}</textarea></div>
       <div style="font-size:12px;color:var(--text-muted);margin:2px 0 10px">Watch time: <b style="color:var(--text)">${Math.round(s.watchMinutes||0)} mins</b></div>
       <div id="sdErr" style="display:none;color:var(--danger);font-size:12px;margin-bottom:8px"></div>
-      <button class="btn btn-primary" id="sdSaveBtn" style="width:100%">✏️ Edit</button>
+      <button class="btn btn-primary" id="sdSaveBtn" style="width:100%">${icon('edit',15,'ic-k')}Edit</button>
+      <button class="btn btn-ghost" id="sdProgress" style="width:100%;margin-top:8px">Progress report</button>
       <div class="row2" style="margin-top:12px">
         <button class="btn ${s.active===false?'btn-success':'btn-danger'}" id="toggleActive">${icon(s.active===false?'check':'ban',16)}<span>${s.active===false?'Activate':'Deactivate'}</span></button>
         <button class="btn btn-ghost" id="resetDevice">${icon('refresh',16)}<span>Reset device</span></button>
@@ -803,12 +847,13 @@ function openStudentDetail(s){
   // Edit once the save succeeds, since this sheet stays open rather than re-rendering.
   const sdEditableIds = ['sdFullName','sdPhone','sdClass','sdSchool','sdGName','sdGPhone','sdDob','sdAddress'];
   let sdEditing = false;
+  $('#sdProgress', overlay).addEventListener('click', ()=> openProgress(s));
   $('#sdSaveBtn', overlay).addEventListener('click', async ()=>{
     const btn = $('#sdSaveBtn', overlay);
     if(!sdEditing){
       sdEditing = true;
       sdEditableIds.forEach(id => { const f = $('#'+id, overlay); if(f) f.disabled = false; });
-      btn.textContent = '💾 Save Changes';
+      btn.textContent = 'Save Changes';
       const first = $('#sdFullName', overlay); if(first) first.focus();
       return;
     }
@@ -838,10 +883,10 @@ function openStudentDetail(s){
       toast('Student details updated');
       sdEditing = false;
       sdEditableIds.forEach(id => { const f = $('#'+id, overlay); if(f) f.disabled = true; });
-      btn.disabled = false; btn.textContent = '✏️ Edit';
+      btn.disabled = false; btn.textContent = 'Edit';
     }catch(err){
       console.error(err);
-      btn.disabled = false; btn.textContent = '💾 Save Changes';
+      btn.disabled = false; btn.textContent = 'Save Changes';
       showErr('Could not save — check your connection and try again.');
     }
   });
@@ -854,7 +899,7 @@ function openStudentDetail(s){
       // Deactivating — a reason is mandatory so it can be shown to the
       // student on their next login attempt and to any admin looking at
       // this profile later.
-      const reason = prompt('Reason for deactivating this student (required):');
+      const reason = await askSheet('Reason for deactivating (required)', true);
       if(reason === null) return; // cancelled
       const trimmed = reason.trim();
       if(!trimmed){
@@ -887,7 +932,7 @@ function openStudentDetail(s){
       // the "Do NOT attempt to delete the Firebase Authentication account"
       // requirement. If that old login is used again, onAuthStateChanged's
       // !studentDoc.exists branch rejects it without recreating a profile.
-      alert('Student data deleted successfully.\n\nNote: The Firebase Authentication account is still present. If required, delete the Auth account manually from Firebase Console.');
+      await askSheet('Student data deleted. The Firebase Authentication account still exists; delete it in the Firebase console if needed.');
       if(enrollUnsub) enrollUnsub();
       overlay.remove();
     }catch(e){
@@ -1016,7 +1061,7 @@ let ADMIN_CLASS_KIND = 'recorded';   // Published Classes: 'recorded' | 'live'
 const ADMIN_BATCH_NAMES = new Map(); // batchId -> last seen display name (so a selected batch keeps its name even with no content)
 
 function openAdminContent(tab, batchId){ ADMIN_CONTENT_BATCH = batchId || ''; STATE.adminTab = tab; renderScreen(); }
-function sharedBadge(x){ return x.batchId === GENERAL_BATCH_ID ? '<span class="badge badge-accent">🎁 Free Demo · all batches</span>' : ''; }
+function sharedBadge(x){ return x.batchId === GENERAL_BATCH_ID ? "<span class=\"badge badge-accent\">"+''+"Free Demo · all batches</span>" : ''; }
 
 /* <option> list for a Batch filter: "All Batches" + every batch that has at least one of `items`
    + the currently selected batch even if it has none (so selecting a batch never silently flips to All). */
@@ -1068,9 +1113,9 @@ function openContentEditSheet(cfg, item){
     return `<div class="field"><label>${esc(f.label)}</label>${ctl}</div>`;
   }).join('');
   const ov = openBatchSheet(`<div class="card">
-    <div class="card-title">✏️ Edit ${esc(cfg.noun)}</div>${rows}
+    <div class="card-title">${icon('edit',15,'ic-k')}Edit ${esc(cfg.noun)}</div>${rows}
     <div class="q-stat-preview">Updates this ${esc(cfg.noun)} only. Its batch and all student data stay as they are.</div>
-    <button class="btn btn-primary" data-save type="button">💾 Save changes</button>
+    <button class="btn btn-primary" data-save type="button">${icon('check',15,'ic-k')}Save changes</button>
   </div>`);
   const btn = $('[data-save]', ov);
   btn.addEventListener('click', async ()=>{
@@ -1079,8 +1124,10 @@ function openContentEditSheet(cfg, item){
     if(r.error){ toast(r.error); return; }
     btn.disabled = true;
     try{
+      if(cfg.beforeSave) await cfg.beforeSave(item, r.update);
       await db.collection(cfg.col).doc(item.id).update(Object.assign({}, r.update, { updatedAt: firebase.firestore.FieldValue.serverTimestamp() }));
       toast('Saved'); ov.remove();
+      if(cfg.afterSave) cfg.afterSave(item, r.update);
     }catch(e){ console.error(e); toast('Could not save — check your connection.'); btn.disabled = false; }
   });
 }
@@ -1096,8 +1143,8 @@ function viewLiveClass(lc){
 }
 
 const VIDEO_CFG = {
-  col: 'videos', view: v=> v.ytId ? openVideoPlayer(v, true) : toast('No video link'), noun: 'class', nouns: 'classes', emptyIcon: '🎬', emptyText: 'No recorded classes published yet.',
-  icon: v=> '▶️',
+  col: 'videos', view: v=> v.ytId ? openVideoPlayer(v, true) : toast('No video link'), noun: 'class', nouns: 'classes', emptyIcon: icon('video',22), emptyText: 'No recorded classes published yet.',
+  icon: v=> icon('play',22),
   meta: v=> [v.subject, v.classNo ? 'Class ' + v.classNo : '', v.chapter, v.duration].filter(Boolean).join(' · '),
   editFields: v=> [
     { k:'title', label:'Title', value:v.title }, { k:'subject', label:'Subject', value:v.subject },
@@ -1113,8 +1160,8 @@ const VIDEO_CFG = {
   extraMenu: ()=> []
 };
 const LIVE_CFG = {
-  col: 'liveClasses', view: viewLiveClass, noun: 'live class', nouns: 'live classes', emptyIcon: '📅', emptyText: 'No live classes scheduled yet.',
-  icon: lc=> lc.status === 'live' ? icon('live',22,'ic-live') : lc.status === 'ended' ? '✅' : '📅',
+  col: 'liveClasses', view: viewLiveClass, noun: 'live class', nouns: 'live classes', emptyIcon: icon('calendar',22), emptyText: 'No live classes scheduled yet.',
+  icon: lc=> lc.status === 'live' ? icon('live',22,'ic-live') : lc.status === 'ended' ? icon('check',22) : icon('calendar',22),
   meta: lc=> [lc.subject, lc.date, lc.time].filter(Boolean).join(' · '),
   badges: lc=> `<span class="badge ${lc.status === 'live' ? 'badge-live' : 'badge-muted'}">${esc(lc.status || 'upcoming')}</span>`,
   editFields: lc=> [
@@ -1132,12 +1179,27 @@ const LIVE_CFG = {
     { key:'status:ended', label:'Mark Ended', icon:'check' }
   ]
 };
+/* Bin an uploaded file once no note uses it (copies to other batches share one file). */
+async function binNoteFile(n){
+  if(!n.uploaded) return;
+  try{
+    const used = await db.collection(COL.notes).where('driveId','==',n.driveId).limit(1).get();
+    if(used.empty) await asgCall({ action:'delnote', id:n.driveId });
+  }catch(e){ console.error(e); toast('Old file is still in Drive'); }
+}
+
 const NOTE_CFG = {
-  col: 'notes', view: n=> n.driveId ? openPdfViewer(n) : toast('File link not set yet.'), noun: 'note', nouns: 'notes', emptyIcon: '📄', emptyText: 'No notes or worksheets published yet.',
-  icon: n=> n.fileType === 'assignment' ? '📝' : n.downloadable ? '📥' : '🔒',
+  beforeSave: async (n, u)=>{
+    u.uploaded = !!n.uploaded && u.driveId === n.driveId;
+    if(u.uploaded && u.downloadable !== !!n.downloadable) await asgCall({ action:'notelock', id:n.driveId, locked:!u.downloadable });
+  },
+  afterSave: (n, u)=>{ if(u.driveId !== n.driveId) binNoteFile(n); },
+  afterDelete: binNoteFile,
+  col: 'notes', view: n=> n.driveId ? openPdfViewer(n) : toast('File link not set yet.'), noun: 'note', nouns: 'notes', emptyIcon: icon('file',22), emptyText: 'No notes or worksheets published yet.',
+  icon: n=> n.fileType === 'assignment' ? icon('pen',22) : n.downloadable ? icon('inbox',22) : icon('lock',22),
   meta: n=> n.subject || '',
   badges: n=> `<span class="badge ${n.downloadable ? 'badge-free' : 'badge-paid'}">${n.downloadable ? 'Downloadable' : 'View-only'}</span>${n.fileType === 'assignment' ? '<span class="badge badge-accent">Worksheet</span>' : ''}`,
-  typeFilter: [ { v:'study', label:'📄 Study material' }, { v:'assignment', label:'📝 Worksheet' } ],
+  typeFilter: [ { v:'study', label:'Study material' }, { v:'assignment', label:'Worksheet' } ],
   typeOf: n=> n.fileType === 'assignment' ? 'assignment' : 'study',
   editFields: n=> [
     { k:'title', label:'Title', value:n.title }, { k:'subject', label:'Subject', value:n.subject },
@@ -1189,7 +1251,7 @@ function renderPublishedContentSection(container, cfg){
     listBox.innerHTML = '';
     if(!items.length){ listBox.appendChild(el(`<div class="empty-state"><div class="icon">${cfg.emptyIcon}</div>${esc(cfg.emptyText)}</div>`)); return; }
     if(!filtered.length){
-      const es = el(`<div class="empty-state"><div class="icon">🔍</div>No ${esc(cfg.nouns)} match your filters.</div>`);
+      const es = el(`<div class="empty-state"><div class="icon">${icon('search',15,'ic-k')}</div>No ${esc(cfg.nouns)} match your filters.</div>`);
       const b = el('<button class="btn btn-ghost" style="max-width:200px;margin:12px auto 0">✕ Clear Filters</button>');
       b.addEventListener('click', clearFilters); es.appendChild(b); listBox.appendChild(es); return;
     }
@@ -1228,7 +1290,7 @@ function renderPublishedContentSection(container, cfg){
         if(key === 'del'){
           if(!await confirmDelete()) return;
           b.disabled = true;
-          try{ await db.collection(cfg.col).doc(it.id).delete(); toast('Deleted'); }
+          try{ await db.collection(cfg.col).doc(it.id).delete(); toast('Deleted'); if(cfg.afterDelete) cfg.afterDelete(it); }
           catch(e){ console.error(e); toast('Could not delete — check your connection.'); b.disabled = false; }
         } else if(key.startsWith('status:')){
           try{ await db.collection(cfg.col).doc(it.id).update({ status: key.slice(7) }); toast('Updated'); }
@@ -1254,7 +1316,7 @@ function renderPublishedContentSection(container, cfg){
 
 function renderAdminClasses(container){
   let sub = 'published', teardown = null; // published | recorded | live
-  const tabs = el(`<div class="tab-filter tab-wrap"><button data-s="published">Published</button><button data-s="recorded">➕ Add Recorded</button><button data-s="live">➕ Add Live Class</button></div>`);
+  const tabs = el(`<div class="tab-filter tab-wrap"><button data-s="published">Published</button><button data-s="recorded">${icon('plus',15,'ic-k')}Add Recorded</button><button data-s="live">${icon('plus',15,'ic-k')}Add Live Class</button></div>`);
   container.appendChild(tabs);
   const body = el(`<div></div>`);
   container.appendChild(body);
@@ -1272,7 +1334,7 @@ function renderAdminClasses(container){
 
 /* Published Classes: Recorded / Live Class, each with the shared Batch filter. */
 function drawPublishedClasses(body){
-  const chips = el(`<div class="tab-filter"><button data-k="recorded">📹 Recorded</button><button data-k="live">${icon('live',14,'ic-k ic-live')}Live Class</button></div>`);
+  const chips = el(`<div class="tab-filter"><button data-k="recorded">${icon('video',15,'ic-k')}Recorded</button><button data-k="live">${icon('live',14,'ic-k ic-live')}Live Class</button></div>`);
   const box = el('<div></div>');
   body.appendChild(chips); body.appendChild(box);
   let unsub = null;
@@ -1290,7 +1352,7 @@ function drawPublishedClasses(body){
 function drawRecordedForm(body){
   body.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title">➕ Add recorded lecture (YouTube unlisted)</div>
+      <div class="card-title">${icon('plus',15,'ic-k')}Add recorded lecture (YouTube unlisted)</div>
       <div class="field"><label>YouTube link</label><input id="vUrl" placeholder="https://youtu.be/..."></div>
       <div class="field"><label>Title</label><input id="vTitle" placeholder="Class 27 — Electric Current Part 01"></div>
       <div class="row2">
@@ -1302,7 +1364,7 @@ function drawRecordedForm(body){
         <div class="field"><label>Class no.</label><input id="vClassNo" placeholder="27"></div>
       </div>
       <div class="field"><label>Duration</label><input id="vDuration" placeholder="48:32"></div>
-      <button class="btn btn-primary" id="saveVideo">💾 Save to Firebase</button>
+      <button class="btn btn-primary" id="saveVideo">${icon('check',15,'ic-k')}Save to Firebase</button>
     </div>
   </div>`));
   loadActiveBatchesInto($('#vBatch', body));
@@ -1330,7 +1392,7 @@ function drawRecordedForm(body){
 function drawLiveForm(body){
   body.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title">➕ Schedule live class (Google Meet)</div>
+      <div class="card-title">${icon('plus',15,'ic-k')}Schedule live class (Google Meet)</div>
       <div class="field"><label>Google Meet link</label><input id="lUrl" placeholder="https://meet.google.com/xxx-xxxx-xxx"></div>
       <div class="field"><label>Title</label><input id="lTitle" placeholder="Live Class 28 — EM Induction"></div>
       <div class="row2">
@@ -1341,7 +1403,7 @@ function drawLiveForm(body){
         <div class="field"><label>Date</label><input type="date" id="lDate"></div>
         <div class="field"><label>Time</label><input type="time" id="lTime" value="17:00"></div>
       </div>
-      <button class="btn btn-primary" id="saveLive">💾 Save to Firebase</button>
+      <button class="btn btn-primary" id="saveLive">${icon('check',15,'ic-k')}Save to Firebase</button>
     </div>
   </div>`));
   loadActiveBatchesInto($('#lBatch', body));
@@ -1433,7 +1495,7 @@ function drawCreateTestSection(container, opts){
   opts = opts || {};
   const banner = el(`<div class="card" id="createSuccessBanner" style="display:none;border-color:var(--success-brd);background:var(--success-bg)">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <div style="font-size:13px;color:var(--success);font-weight:600">✅ Test published!</div>
+      <div style="font-size:13px;color:var(--success);font-weight:600">${icon('check',15,'ic-k')}Test published!</div>
       <button class="btn-sm btn-ghost" type="button" id="viewPublishedBtn">View Published Tests →</button>
     </div>
   </div>`);
@@ -1550,7 +1612,7 @@ function renderPublishedTestsSection(container, getTests, opts){
 
     listBox.innerHTML = '';
     if(!tests.length){
-      const es = el(`<div class="empty-state"><div class="icon">📋</div>No published tests exist.</div>`);
+      const es = el(`<div class="empty-state"><div class="icon">${icon('clipboard',15,'ic-k')}</div>No published tests exist.</div>`);
       const btn = el(`<button class="btn btn-primary" style="max-width:220px;margin:12px auto 0">+ Create Test</button>`);
       btn.addEventListener('click', ()=> opts.onCreateTest && opts.onCreateTest());
       es.appendChild(btn);
@@ -1558,7 +1620,7 @@ function renderPublishedTestsSection(container, getTests, opts){
       return;
     }
     if(!filtered.length){
-      const es = el(`<div class="empty-state"><div class="icon">🔍</div>No tests match your filters.</div>`);
+      const es = el(`<div class="empty-state"><div class="icon">${icon('search',15,'ic-k')}</div>No tests match your filters.</div>`);
       const btn = el(`<button class="btn btn-ghost" style="max-width:200px;margin:12px auto 0">✕ Clear Filters</button>`);
       btn.addEventListener('click', clearFilters);
       es.appendChild(btn);
@@ -1716,12 +1778,12 @@ function drawResultsSection(container, getTests){
   async function selectTest(t){
     pane.innerHTML = '';
     const batchLbl = t.batchId === GENERAL_BATCH_ID ? 'Free Demo' : (t.batchName || t.batch || '');
-    pane.appendChild(el(`<div class="card-title" style="margin-top:8px">📄 ${esc(t.title)}</div>`));
+    pane.appendChild(el(`<div class="card-title" style="margin-top:8px">${icon('file',15,'ic-k')}${esc(t.title)}</div>`));
     if(batchLbl) pane.appendChild(el(`<div class="item-meta" style="margin:-6px 0 10px">${esc(batchLbl)}</div>`));
 
     const subTabs = el(`<div class="tab-filter">
-      <button data-s="students">👥 Student Results</button>
-      <button data-s="analytics">📊 Analytics</button>
+      <button data-s="students">${icon('users',15,'ic-k')}Student Results</button>
+      <button data-s="analytics">${icon('chart',15,'ic-k')}Analytics</button>
     </div>`);
     pane.appendChild(subTabs);
     const subBody = el(`<div></div>`);
@@ -1815,22 +1877,7 @@ function confirmDelete(){
 /* Admin-only: remove ONE student's whole attempt history for ONE test — every testAttempts document
    (including an unfinished one) and every testResults document for that student + test. Nothing else:
    not the test definition, not other students, not other tests. Firestore rules only allow admins to delete these. */
-async function adminDeleteTestHistory(t, studentId){
-  if(!t || !t.id || !studentId) throw new Error('Missing test or student');
-  const [aSnap, rSnap] = await Promise.all([
-    db.collection(COL.testAttempts).where('studentId','==',studentId).where('testId','==',t.id).get(),
-    db.collection(COL.testResults).where('studentId','==',studentId).where('testId','==',t.id).get()
-  ]);
-  const refs = []; let attempts = 0, results = 0;
-  aSnap.forEach(d => { const x = d.data(); if(x.studentId === studentId && x.testId === t.id){ refs.push(d.ref); attempts++; } });
-  rSnap.forEach(d => { const x = d.data(); if(x.studentId === studentId && x.testId === t.id){ refs.push(d.ref); results++; } });
-  for(let i = 0; i < refs.length; i += 450){
-    const b = db.batch();
-    refs.slice(i, i + 450).forEach(r => b.delete(r));
-    await b.commit();
-  }
-  return { attempts, results };
-}
+
 
 /* ---------- Results — shared data + render, used by the central Admin → Tests → Results tab,
    so results are never fetched or rendered by two different code paths. loadTestResultsGroups() does the one-time fetch (no listener — the caller
@@ -1987,7 +2034,7 @@ function renderTestResultGroups(box, t, groups, opts){
         const atTime = attemptTotalTime(a);
         node = el(rowHTML(lbl,
           esc(fmtDateShort(tsToMs(a.submittedAt))),
-          atTime!=null ? '⏱ '+esc(fmtDurA(atTime)) : '',
+          atTime!=null ? icon('clock',22)+esc(fmtDurA(atTime)) : '',
           `${esc(fmtMarks(a.score))}/${esc(fmtMarks(a.total))}${pct!=null ? '<span class="rr-p"> ('+pct+'%)</span>' : ''}`, true, Array.isArray(a.correctionIds) && a.correctionIds.length > 0));
         $('[data-rv]', node).addEventListener('click', () => {
           const def = getTestDef(t);
@@ -2041,7 +2088,7 @@ function renderTestAnalytics(box, t, groups){
   const answered = a.questions.filter(q => q.sampleSize > 0);
   const toughest = answered.slice().sort((x,y) => x.pct - y.pct).slice(0,3);
   if(toughest.length){
-    html += '<div class="card-title" style="margin-top:16px;font-size:13px">⚠️ Toughest questions</div>';
+    html += "<div class=\"card-title\" style=\"margin-top:16px;font-size:13px\">"+icon('alert',15,'ic-k')+"Toughest questions</div>";
     html += '<div class="item-meta" style="margin-bottom:8px">Lowest correct-answer rate first</div>';
     toughest.forEach(q => { html += `<div class="item-meta">Q${q.index+1} — ${q.pct}% correct (${q.sampleSize} answered)</div>`; });
   }
@@ -2051,12 +2098,12 @@ function renderTestAnalytics(box, t, groups){
     const low = q.pct != null && q.pct < 50;
     html += `<div class="q-stat-card">
       <div class="q-stat-head">
-        <div class="q-stat-num">Q${q.index+1}${low ? ' <span class="q-stat-flag">⚠️ Frequently missed</span>' : ''}</div>
+        <div class="q-stat-num">Q${q.index+1}${low ? " <span class=\"q-stat-flag\">"+icon('alert',15,'ic-k')+"Frequently missed</span>" : ''}</div>
         <div class="q-stat-pct">${q.pct != null ? q.pct+'% correct' : 'No answers yet'}</div>
       </div>
       <div class="q-stat-preview">${esc(q.preview)}</div>
       <div class="q-stat-bar"><div class="q-stat-bar-fill" style="width:${q.pct != null ? q.pct : 0}%"></div></div>
-      <div class="item-meta">✓ ${q.correct} correct · ✗ ${q.wrong} wrong · — ${q.unans} unanswered${q.avgTime != null ? ' · ⏱ avg '+fmtDurA(q.avgTime) : ' · No timing data'}</div>
+      <div class="item-meta">✓ ${q.correct} correct · ✗ ${q.wrong} wrong · — ${q.unans} unanswered${q.avgTime != null ? ' · avg '+fmtDurA(q.avgTime) : ' · No timing data'}</div>
     </div>`;
   });
 
@@ -2073,7 +2120,7 @@ function pqSecFieldHtml(p, sec, disabled){
   return `<div class="field" id="${p}PqSecField" style="display:none"><label>Seconds per question</label><input type="number" id="${p}PqSec" value="${esc(sec)}" min="${PQ_MIN_SEC}" max="${PQ_MAX_SEC}" step="5" ${disabled?'disabled':''}></div>`;
 }
 function pqToggleHtml(p, on, disabled){
-  return `<div class="pq-row" id="${p}PqRow"><label class="pq-label" for="${p}Pq">⏱ Per-question timer</label><label class="pq-switch"><input type="checkbox" id="${p}Pq" ${on?'checked':''} ${disabled?'disabled':''}><span></span></label></div>
+  return `<div class="pq-row" id="${p}PqRow"><label class="pq-label" for="${p}Pq">${icon('clock',15,'ic-k')}Per-question timer</label><label class="pq-switch"><input type="checkbox" id="${p}Pq" ${on?'checked':''} ${disabled?'disabled':''}><span></span></label></div>
     <div class="pq-hint" id="${p}PqHint" style="display:none">Every question gets its own countdown and moves on by itself. No going back and no question palette; the overall Duration is not used.</div>`;
 }
 function wirePerQuestion(root, p, typeSel){
@@ -2101,12 +2148,12 @@ function onceBusy(btn, fn){
   });
 }
 function pdfToggleHtml(p, on){
-  return `<div class="pq-row" id="${p}PdfRow"><label class="pq-label" for="${p}Pdf">🖨 Students can Save as PDF</label><label class="pq-switch"><input type="checkbox" id="${p}Pdf" ${on?'checked':''}><span></span></label></div>`;
+  return `<div class="pq-row" id="${p}PdfRow"><label class="pq-label" for="${p}Pdf">${icon('file',15,'ic-k')}Students can Save as PDF</label><label class="pq-switch"><input type="checkbox" id="${p}Pdf" ${on?'checked':''}><span></span></label></div>`;
 }
 /* "Shuffle questions" switch (tests/{id}.shuffleQuestions, Category 3). OFF by default; ON = every attempt shows the questions in its own random order
    (options are never shuffled). Disabled once the test has attempts. */
 function shuffleToggleHtml(p, on, disabled){
-  return `<div class="pq-row" id="${p}ShuffleRow"><label class="pq-label" for="${p}Shuffle">🔀 Shuffle questions</label><label class="pq-switch"><input type="checkbox" id="${p}Shuffle" ${on?'checked':''} ${disabled?'disabled':''}><span></span></label></div>`;
+  return `<div class="pq-row" id="${p}ShuffleRow"><label class="pq-label" for="${p}Shuffle">${icon('refresh',15,'ic-k')}Shuffle questions</label><label class="pq-switch"><input type="checkbox" id="${p}Shuffle" ${on?'checked':''} ${disabled?'disabled':''}><span></span></label></div>`;
 }
 function readPerQuestion(root, p, type){
   const on = $('#'+p+'Pq', root).checked && type !== 'practice';
@@ -2118,7 +2165,7 @@ function drawManualBuilder(body, onPublished){
   let questions = [];
   body.appendChild(el(`<div>
     <div class="card compact-fields">
-      <div class="card-title">📋 Test details</div>
+      <div class="card-title">${icon('clipboard',15,'ic-k')}Test details</div>
       <div class="field"><label>Title</label><input id="mTitle" placeholder="Full Test - 01"></div>
       <div class="row2">
         <div class="field"><label>Subject</label><input id="mSubject" placeholder="Physics"></div>
@@ -2149,13 +2196,13 @@ function drawManualBuilder(body, onPublished){
       </div>
     </div>
     <div class="card">
-      <div class="card-title">❓ Questions <span id="qCountLbl" style="color:var(--text-dim);font-weight:400;font-size:11px">(0 added)</span></div>
+      <div class="card-title">${icon('clipboard',15,'ic-k')}Questions <span id="qCountLbl" style="color:var(--text-dim);font-weight:400;font-size:11px">(0 added)</span></div>
       <div id="mQList"></div>
       <div class="field"><label>Question text (optional) — supports $LaTeX$, &lt;img src="..."&gt;, raw &lt;svg&gt;</label>
         <textarea id="mQText" placeholder="Leave blank if the image below already contains the full question."></textarea>
       </div>
       <div class="field"><label>Question image URL (optional — Google Drive share links supported)</label>
-        <input id="mQImage" placeholder="https://drive.google.com/file/d/.../view">
+        <input id="mQImage" placeholder="https://drive.google.com/file/d/.../view"><input type="file" accept="image/*" data-up="mQImage" style="margin-top:6px">
         <img id="mQImagePreview" style="display:none;max-width:100%;max-height:160px;border-radius:8px;margin-top:8px" onload="this.style.display='block'" onerror="this.style.display='none'">
       </div>
       <div class="row2">
@@ -2170,15 +2217,15 @@ function drawManualBuilder(body, onPublished){
       <div class="field"><label>Correct option</label><select id="mCorrectOpt"><option value="" selected>Select correct option…</option><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></div>
       <div class="field"><label>Explanation text (optional, shown after submit)</label><textarea id="mExplainText" placeholder="Why this is the correct answer..."></textarea></div>
       <div class="field"><label>Explanation image URL (optional)</label>
-        <input id="mExplainImage" placeholder="https://drive.google.com/file/d/.../view">
+        <input id="mExplainImage" placeholder="https://drive.google.com/file/d/.../view"><input type="file" accept="image/*" data-up="mExplainImage" style="margin-top:6px">
         <img id="mExplainImagePreview" style="display:none;max-width:100%;max-height:160px;border-radius:8px;margin-top:8px" onload="this.style.display='block'" onerror="this.style.display='none'">
       </div>
       <button class="btn btn-ghost" id="addQ">+ Add question</button>
       <button class="btn btn-ghost" id="mCancelEdit" style="display:none">Cancel edit</button>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn btn-ghost" id="previewManual">👁 Preview</button>
-      <button class="btn btn-primary" id="publishManual">🚀 Generate &amp; publish test</button>
+      <button class="btn btn-ghost" id="previewManual">${icon('eye',15,'ic-k')}Preview</button>
+      <button class="btn btn-primary" id="publishManual">${icon('upload',15,'ic-k')}Generate &amp; publish test</button>
     </div>
   </div>`));
   $('#mType',body).addEventListener('change', ()=>{ $('#mLiveBox',body).style.display = $('#mType',body).value==='live' ? '' : 'none'; });
@@ -2216,7 +2263,7 @@ function drawManualBuilder(body, onPublished){
     questions.forEach((q,i)=>{
       const label = q.text ? (q.text.slice(0,40)+(q.text.length>40?'…':'')) : (q.imageUrl ? '[Image question]' : '[Untitled question]');
       const row = el(`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--border-soft);font-size:12px">
-        <span>Q${i+1}. ${esc(label)}${q.imageUrl?' 🖼':''}</span>
+        <span>Q${i+1}. ${esc(label)}${q.imageUrl?icon('image',22):''}</span>
         <span style="display:flex;gap:4px;flex-shrink:0">
           <button class="btn-sm btn-ghost" type="button" data-edit aria-label="Edit question">${icon('edit',14)}</button>
           <button class="btn-sm btn-danger" type="button" data-del aria-label="Remove question">${icon('trash',14)}</button>
@@ -2410,7 +2457,7 @@ async function publishNormalizedTest(o){
     docData.liveEndAt = firebase.firestore.Timestamp.fromMillis(live.end);
   }
   await db.collection(COL.tests).add(docData);
-  toast('✅ Test published');
+  toast('Test published');
   return true;
 }
 
@@ -2468,7 +2515,7 @@ async function updateNormalizedTest(testId, o){
   docData.liveStartAt = (live && live.start != null) ? firebase.firestore.Timestamp.fromMillis(live.start) : firebase.firestore.FieldValue.delete();
   docData.liveEndAt   = (live && live.end   != null) ? firebase.firestore.Timestamp.fromMillis(live.end)   : firebase.firestore.FieldValue.delete();
   await db.collection(COL.tests).doc(testId).update(docData);
-  toast('✅ Test updated');
+  toast('Test updated');
   return true;
 }
 
@@ -2878,7 +2925,7 @@ function openCorrectionPreview(o){
     const deleted = diff.cat2.filter(e => e.field === 'deleted').map(e => ({ qNo:e.qNo, qid:e.qid, q:e.from }));
     const ov = el(`<div class="overlay open" style="z-index:1150"><div class="sheet corr-sheet">
       <div class="sheet-handle"></div><button class="sheet-close" id="crClose" type="button">✕</button><div style="clear:both"></div>
-      <div class="card-title">🧾 Review correction</div>
+      <div class="card-title">${icon('clipboard',15,'ic-k')}Review correction</div>
       <div id="crBody"></div>
       <div class="corr-actions"><button class="btn btn-ghost" id="crCancel" type="button">Cancel</button><button class="btn btn-primary" id="crApply" type="button">Apply correction</button></div>
     </div></div>`);
@@ -2974,7 +3021,7 @@ function openCorrectionPreview(o){
                     journal: buildCorrectionJournal(t, built, diff, extra, plan, deleted, choices) };
       try{
         const res = await applyCorrection(t, ctx, (d, n) => { prog.textContent = 'Updated ' + d + ' of ' + n + '…'; });
-        if(res.ok){ toast('✅ Correction applied · ' + plan.items.length + ' result' + (plan.items.length === 1 ? '' : 's') + ' updated'); close(true); return; }
+        if(res.ok){ toast('Correction applied · ' + plan.items.length + ' result' + (plan.items.length === 1 ? '' : 's') + ' updated'); close(true); return; }
         const msg = { inprogress:'A student started this test just now. Nothing was changed. Try again when they finish.',
                       changed:'Attempts changed while you were reviewing. Nothing was changed. Open Edit again.',
                       pending:'Another correction is still running on this test. Use Resume correction first.',
@@ -3002,7 +3049,7 @@ async function saveProtectedEdit(t, draft){
   }
   if(!diff.cat1.length && !diff.cat2.length){ toast('No changes to save.'); return false; }
   if(!diff.cat2.length && !extra.length){
-    try{ await saveCategory1(t, draft); toast('✅ Test updated'); return true; }
+    try{ await saveCategory1(t, draft); toast('Test updated'); return true; }
     catch(e){ console.error(e); toast(e && e.message ? e.message : 'Could not save — check your connection.'); return false; }
   }
   let data;
@@ -3015,7 +3062,7 @@ async function runResumeCorrection(testId){
   toast('Resuming correction…');
   try{
     const r = await resumeCorrection(testId, (d, n) => { if(d === n) toast('Updated ' + d + ' of ' + n); });
-    if(r.ok) toast(r.cleared ? '✅ Correction flag cleared' : r.nothing ? 'No correction is pending.' : '✅ Correction finished');
+    if(r.ok) toast(r.cleared ? 'Correction flag cleared' : r.nothing ? 'No correction is pending.' : 'Correction finished');
     else toast(r.reason === 'inprogress' ? 'A student has an unfinished attempt. Wait for it or delete it in Results, then resume.' : 'Could not resume.');
     return !!r.ok;
   }catch(e){ console.error(e); toast('Could not resume — check your connection and try again.'); return false; }
@@ -3025,7 +3072,7 @@ function openEditTestSheet(t, opts){
   const dup = !!(opts && opts.duplicate);
   const overlay = el(`<div class="overlay open"><div class="sheet" style="max-height:94vh;overflow-y:auto">
     <div class="sheet-handle"></div><button class="sheet-close" id="eClose">✕</button><div style="clear:both"></div>
-    <div class="card-title">${dup ? '📄 Duplicate test' : '✏️ Edit test'}</div>
+    <div class="card-title">${dup ? 'Duplicate test' : 'Edit test'}</div>
     <div id="eBody"><div class="spinner"></div></div>
   </div></div>`);
   document.body.appendChild(overlay);
@@ -3054,7 +3101,7 @@ function openEditTestSheet(t, opts){
 
     eBody.appendChild(el(`<div>
       <div class="card">
-        <div class="card-title">📋 Test details</div>
+        <div class="card-title">${icon('clipboard',15,'ic-k')}Test details</div>
         <div class="field"><label>Title</label><input id="eTitle" value="${esc(dup ? (t.title||'') + ' — Copy' : (t.title||''))}"></div>
         <div class="row2">
           <div class="field"><label>Subject</label><input id="eSubject" value="${esc(t.subject||'')}"></div>
@@ -3086,15 +3133,15 @@ function openEditTestSheet(t, opts){
         </div>
       </div>
       <div class="card" id="eQCard">
-        <div class="card-title">❓ Questions <span id="eQCountLbl" style="color:var(--text-dim);font-weight:400;font-size:11px"></span></div>
+        <div class="card-title">${icon('clipboard',15,'ic-k')}Questions <span id="eQCountLbl" style="color:var(--text-dim);font-weight:400;font-size:11px"></span></div>
         <div id="eQList"></div>
-        ${dup ? '' : '<div class="field hint" id="eQHint" style="font-size:11.5px;color:var(--text-dim)">Tap ✏️ on a question to change it. To add new questions, use Duplicate.</div>'}
+        ${dup ? '' : "<div class=\"field hint\" id=\"eQHint\" style=\"font-size:11.5px;color:var(--text-dim)\">Tap "+icon('edit',15,'ic-k')+"on a question to change it. To add new questions, use Duplicate.</div>"}
         <div id="eForm" ${dup ? '' : 'style="display:none"'}>
         <div class="field"><label>Question text (optional) — supports $LaTeX$, &lt;img src="..."&gt;, raw &lt;svg&gt;</label>
           <textarea id="eQText" placeholder="Leave blank if the image below already contains the full question."></textarea>
         </div>
         <div class="field"><label>Question image URL (optional — Google Drive share links supported)</label>
-          <input id="eQImage" placeholder="https://drive.google.com/file/d/.../view">
+          <input id="eQImage" placeholder="https://drive.google.com/file/d/.../view"><input type="file" accept="image/*" data-up="eQImage" style="margin-top:6px">
           <img id="eQImagePreview" style="display:none;max-width:100%;max-height:160px;border-radius:8px;margin-top:8px" onload="this.style.display='block'" onerror="this.style.display='none'">
         </div>
         <div class="row2">
@@ -3108,7 +3155,7 @@ function openEditTestSheet(t, opts){
         <div class="field"><label>Correct option</label><select id="eCorrectOpt"><option value="" selected>Select correct option…</option><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></div>
         <div class="field"><label>Explanation text (optional, shown after submit)</label><textarea id="eExplainText"></textarea></div>
         <div class="field"><label>Explanation image URL (optional)</label>
-          <input id="eExplainImage" placeholder="https://drive.google.com/file/d/.../view">
+          <input id="eExplainImage" placeholder="https://drive.google.com/file/d/.../view"><input type="file" accept="image/*" data-up="eExplainImage" style="margin-top:6px">
           <img id="eExplainImagePreview" style="display:none;max-width:100%;max-height:160px;border-radius:8px;margin-top:8px" onload="this.style.display='block'" onerror="this.style.display='none'">
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -3118,8 +3165,8 @@ function openEditTestSheet(t, opts){
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-ghost" id="ePreview">👁 Preview</button>
-        <button class="btn btn-primary" id="eSave" ${pending ? 'disabled' : ''}>${dup ? '📄 Create duplicate' : '💾 Save changes'}</button>
+        <button class="btn btn-ghost" id="ePreview">${icon('eye',15,'ic-k')}Preview</button>
+        <button class="btn btn-primary" id="eSave" ${pending ? 'disabled' : ''}>${dup ? 'Create duplicate' : 'Save changes'}</button>
       </div>
     </div>`));
 
@@ -3177,7 +3224,7 @@ function openEditTestSheet(t, opts){
       questions.forEach((q,i)=>{
         const label = q.text ? (q.text.slice(0,40)+(q.text.length>40?'…':'')) : (q.imageUrl ? '[Image question]' : '[Untitled question]');
         const row = el(`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--border-soft);font-size:12px">
-          <span>Q${i+1}. ${esc(label)}${q.imageUrl?' 🖼':''}</span>
+          <span>Q${i+1}. ${esc(label)}${q.imageUrl?icon('image',22):''}</span>
           <span style="display:flex;gap:4px;flex-shrink:0">
             <button class="btn-sm btn-ghost" type="button" data-edit aria-label="Edit question">${icon('edit',14)}</button>
             <button class="btn-sm btn-danger" type="button" data-del aria-label="Remove question">${icon('trash',14)}</button>
@@ -3383,7 +3430,7 @@ function openTextFormatHelp(){
 function drawTextGenerator(body, onPublished){
   body.appendChild(el(`
     <div class="card compact-fields">
-      <div class="card-title" style="display:flex;align-items:center;gap:8px">📝 Create test from text <button type="button" class="info-btn" id="tgHelp" aria-label="How to write the test text" title="How to write the test text">i</button></div>
+      <div class="card-title" style="display:flex;align-items:center;gap:8px">${icon('pen',15,'ic-k')}Create test from text <button type="button" class="info-btn" id="tgHelp" aria-label="How to write the test text" title="How to write the test text">i</button></div>
       <div class="field"><label>Title</label><input id="tgTitle" placeholder="Full Test - 01"></div>
       <div class="row2">
         <div class="field"><label>Subject</label><input id="tgSubject" placeholder="Chemistry"></div>
@@ -3412,8 +3459,8 @@ function drawTextGenerator(body, onPublished){
       <div id="tgResult" style="font-size:12px;line-height:1.6;margin-bottom:10px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-ghost" id="tgCheck">Check text</button>
-        <button class="btn btn-ghost" id="tgPreview">👁 Preview</button>
-        <button class="btn btn-primary" id="tgPublish">🚀 Generate &amp; publish test</button>
+        <button class="btn btn-ghost" id="tgPreview">${icon('eye',15,'ic-k')}Preview</button>
+        <button class="btn btn-primary" id="tgPublish">${icon('upload',15,'ic-k')}Generate &amp; publish test</button>
       </div>
     </div>`));
   $('#tgHelp', body).addEventListener('click', openTextFormatHelp);
@@ -3484,13 +3531,7 @@ function renderAdminNotes(container){
 function drawNoteForm(container){
   container.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title">➕ Add note / worksheet (Google Drive)</div>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.6">
-        Upload the PDF to Google Drive → right-click → <b style="color:var(--text)">Share</b> → set to
-        <b style="color:var(--text)">"Anyone with the link → Viewer"</b> → copy the link and paste it below.
-        For a truly view-only file, also open the share dialog's ⚙️ settings and turn <b style="color:var(--text)">off</b>
-        "Viewers can download, print and copy" — that disables downloading at the Drive level, not just in this app.
-      </div>
+      <div class="card-title">${icon('plus',15,'ic-k')}Add note / worksheet</div>
       <div class="field"><label>Title</label><input id="nTitle" placeholder="Chapter 5 — Electric Current Notes"></div>
       <div class="row2">
         <div class="field"><label>Subject</label><input id="nSubject" placeholder="Physics"></div>
@@ -3498,8 +3539,9 @@ function drawNoteForm(container){
       </div>
       <div class="field"><label>Type</label><select id="nType"><option value="study">Study material</option><option value="assignment">Worksheet</option></select></div>
       <div class="field"><label>Allow download?</label><select id="nDownload"><option value="yes">Yes — downloadable</option><option value="no">No — view only</option></select></div>
-      <div class="field"><label>Google Drive share link</label><input id="nDriveLink" placeholder="https://drive.google.com/file/d/xxxxxxxx/view"></div>
-      <button class="btn btn-primary" id="uploadNote">💾 Save to Firebase</button>
+      <div class="field"><label>File (PDF or photo, up to 10 MB)</label><input type="file" id="nFile" accept="application/pdf,image/jpeg,image/png,image/webp"></div>
+      <div class="field"><label>Or paste a Drive link</label><input id="nDriveLink" placeholder="https://drive.google.com/file/d/xxxxxxxx/view"></div>
+      <button class="btn btn-primary" id="uploadNote">${icon('check',15,'ic-k')}Save note</button>
     </div>
   </div>`));
   loadActiveBatchesInto($('#nBatch', container));
@@ -3508,27 +3550,34 @@ function drawNoteForm(container){
     const link = $('#nDriveLink',container).value.trim();
     const batchSel = $('#nBatch',container);
     const batchId = batchSel.value;
-    if(!title || !link){ toast('Fill title and paste a Drive link'); return; }
+    const file = $('#nFile',container).files[0];
+    if(!title || (!file && !link)){ toast('Add a title and a file'); return; }
+    if(file && file.size > 10*1024*1024){ toast('File is over 10 MB'); return; }
     if(!batchId){ toast('Select a batch'); return; }
     const batchName = batchId === GENERAL_BATCH_ID ? 'Free Demo' : batchSel.selectedOptions[0].textContent;
-    const driveId = driveIdFromUrl(link);
-    if(!driveId){ toast('Could not read a file ID from that link'); return; }
-    const btn = $('#uploadNote',container); btn.disabled = true; btn.textContent = 'Saving…';
+    let driveId = file ? '' : driveIdFromUrl(link), driveLink = link;
+    if(!file && !driveId){ toast('Could not read that link'); return; }
+    const downloadable = $('#nDownload',container).value === 'yes';
+    const btn = $('#uploadNote',container); btn.disabled = true; btn.textContent = file ? 'Uploading…' : 'Saving…';
     try{
+      if(file){
+        driveId = (await asgCall({ action:'putnote', name:file.name, type:file.type, data:await asgBase64(file), locked:!downloadable })).id;
+        driveLink = 'https://drive.google.com/file/d/' + driveId + '/view';
+      }
       await db.collection(COL.notes).add({
         title, subject: $('#nSubject',container).value.trim(), batchId, batchName,
         fileType: $('#nType',container).value,
-        downloadable: $('#nDownload',container).value === 'yes',
-        driveId, driveLink: link,
+        downloadable, driveId, driveLink, uploaded: !!file,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
-      toast('✅ Saved to Firebase!');
+      toast('Note saved');
+      $('#nFile',container).value='';
       $('#nTitle',container).value=''; $('#nDriveLink',container).value=''; batchSel.value='';
     }catch(e){
       console.error(e);
       toast('Could not save — check your connection.');
     }
-    btn.disabled = false; btn.textContent = '💾 Save to Firebase';
+    btn.disabled = false; btn.textContent = 'Save note';
   });
 }
 
@@ -3546,12 +3595,12 @@ function drawNoteForm(container){
 function renderAdminAnnouncements(container){
   container.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title" id="annFormTitle">📢 New announcement</div>
+      <div class="card-title" id="annFormTitle">${icon('megaphone',15,'ic-k')}New announcement</div>
       <div class="field"><label>Title</label><input id="annTitle" placeholder="Class Cancelled"></div>
       <div class="field"><label>Message</label><textarea id="annMessage" style="min-height:90px" placeholder="Today's chemistry class has been postponed to tomorrow at 7 PM."></textarea></div>
       <div class="field"><label>Audience</label><select id="annBatch"><option value="">Select audience...</option></select></div>
       <div class="row2">
-        <button class="btn btn-primary" id="saveAnnouncement">📢 Post announcement</button>
+        <button class="btn btn-primary" id="saveAnnouncement">${icon('megaphone',15,'ic-k')}Post announcement</button>
         <button class="btn btn-ghost" id="cancelEditAnn" style="display:none">Cancel edit</button>
       </div>
     </div>
@@ -3563,11 +3612,11 @@ function renderAdminAnnouncements(container){
   let editingId = null;
   function resetAnnForm(){
     editingId = null;
-    $('#annFormTitle', container).textContent = '📢 New announcement';
+    $('#annFormTitle', container).textContent = 'New announcement';
     $('#annTitle', container).value = '';
     $('#annMessage', container).value = '';
     $('#annBatch', container).value = '';
-    $('#saveAnnouncement', container).textContent = '📢 Post announcement';
+    $('#saveAnnouncement', container).textContent = 'Post announcement';
     $('#cancelEditAnn', container).style.display = 'none';
   }
   $('#cancelEditAnn', container).addEventListener('click', resetAnnForm);
@@ -3596,6 +3645,7 @@ function renderAdminAnnouncements(container){
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         toast('Announcement posted');
+        pushNotify({ batchId }, 'New announcement', title, 'announcements');
       }
       resetAnnForm();
     }catch(e){
@@ -3612,7 +3662,7 @@ function renderAdminAnnouncements(container){
     if(!items.length){ listBox.innerHTML='<div class="empty-state">No announcements yet.</div>'; return; }
     items.forEach(a=>{
       const card = el(`<div class="item-card">
-        <div class="item-top"><div class="item-icon">📢</div><div class="item-info">
+        <div class="item-top"><div class="item-icon">${icon('megaphone',15,'ic-k')}</div><div class="item-info">
           <div class="item-title">${esc(a.title)}</div>
           <div class="item-meta" style="white-space:pre-wrap">${esc(a.message)}</div>
           <div class="item-badges">
@@ -3624,17 +3674,20 @@ function renderAdminAnnouncements(container){
         <div class="item-actions">
           <button class="btn-sm btn-ghost" data-act="edit">${icon('edit',15)}<span>Edit</span></button>
           <button class="btn-sm btn-ghost" data-act="toggle">${icon(a.active===false?'check':'ban',15)}<span>${a.active===false?'Activate':'Deactivate'}</span></button>
+          <button class="btn-sm btn-ghost" data-act="seen">${icon('check',15)}<span>Seen</span></button>
           <button class="btn-sm btn-danger" data-act="del">${icon('trash',15)}<span>Delete</span></button>
         </div>
       </div>`);
       $all('button', card).forEach(b=> b.addEventListener('click', async ()=>{
-        if(b.dataset.act==='edit'){
+        if(b.dataset.act==='seen'){
+          await toggleSeen(card, a);
+        } else if(b.dataset.act==='edit'){
           editingId = a.id;
-          $('#annFormTitle', container).textContent = '✏️ Edit announcement';
+          $('#annFormTitle', container).textContent = 'Edit announcement';
           $('#annTitle', container).value = a.title||'';
           $('#annMessage', container).value = a.message||'';
           $('#annBatch', container).value = a.batchId||'';
-          $('#saveAnnouncement', container).textContent = '💾 Update announcement';
+          $('#saveAnnouncement', container).textContent = 'Update announcement';
           $('#cancelEditAnn', container).style.display = '';
         } else if(b.dataset.act==='toggle'){
           try{
@@ -3663,12 +3716,12 @@ function renderAdminAnnouncements(container){
 function renderAdminBanners(container){
   container.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title" id="bnrFormTitle">🖼️ New banner</div>
+      <div class="card-title" id="bnrFormTitle">${icon('image',15,'ic-k')}New banner</div>
       <div class="field"><label>Label (admin only — not shown to students)</label><input id="bnrTitle" placeholder="Diwali Greeting"></div>
-      <div class="field"><label>Image URL</label><input id="bnrImageUrl" placeholder="https://..."></div>
+      <div class="field"><label>Image URL</label><input id="bnrImageUrl" placeholder="https://..."><input type="file" accept="image/*" data-up="bnrImageUrl" style="margin-top:6px"></div>
       <div class="field"><label>Order (lower shows first — optional)</label><input id="bnrOrder" type="number" placeholder="0"></div>
       <div class="row2">
-        <button class="btn btn-primary" id="saveBanner">🖼️ Add banner</button>
+        <button class="btn btn-primary" id="saveBanner">${icon('image',15,'ic-k')}Add banner</button>
         <button class="btn btn-ghost" id="cancelEditBnr" style="display:none">Cancel edit</button>
       </div>
     </div>
@@ -3679,11 +3732,11 @@ function renderAdminBanners(container){
   let editingId = null;
   function resetBnrForm(){
     editingId = null;
-    $('#bnrFormTitle', container).textContent = '🖼️ New banner';
+    $('#bnrFormTitle', container).textContent = 'New banner';
     $('#bnrTitle', container).value = '';
     $('#bnrImageUrl', container).value = '';
     $('#bnrOrder', container).value = '';
-    $('#saveBanner', container).textContent = '🖼️ Add banner';
+    $('#saveBanner', container).textContent = 'Add banner';
     $('#cancelEditBnr', container).style.display = 'none';
   }
   $('#cancelEditBnr', container).addEventListener('click', resetBnrForm);
@@ -3745,11 +3798,11 @@ function renderAdminBanners(container){
       $all('button', card).forEach(btn2=> btn2.addEventListener('click', async ()=>{
         if(btn2.dataset.act==='edit'){
           editingId = b.id;
-          $('#bnrFormTitle', container).textContent = '✏️ Edit banner';
+          $('#bnrFormTitle', container).textContent = 'Edit banner';
           $('#bnrTitle', container).value = b.title||'';
           $('#bnrImageUrl', container).value = b.imageUrl||'';
           $('#bnrOrder', container).value = String(b.order ?? 0);
-          $('#saveBanner', container).textContent = '💾 Update banner';
+          $('#saveBanner', container).textContent = 'Update banner';
           $('#cancelEditBnr', container).style.display = '';
         } else if(btn2.dataset.act==='toggle'){
           try{
@@ -3788,7 +3841,7 @@ function renderAdminBanners(container){
 function renderAdminCalendar(container){
   container.appendChild(el(`<div>
     <div class="card">
-      <div class="card-title" id="schFormTitle">📅 New class</div>
+      <div class="card-title" id="schFormTitle">${icon('calendar',15,'ic-k')}New class</div>
       <div class="field">
         <label>Schedule type</label>
         <div class="tab-filter" id="schTypeToggle">
@@ -3832,7 +3885,7 @@ function renderAdminCalendar(container){
         <div class="field"><label>Teacher (optional)</label><input id="schTeacher" placeholder=""></div>
       </div>
       <div class="row2">
-        <button class="btn btn-primary" id="saveSchedule">📅 Add to schedule</button>
+        <button class="btn btn-primary" id="saveSchedule">${icon('calendar',15,'ic-k')}Add to schedule</button>
         <button class="btn btn-ghost" id="cancelEditSch" style="display:none">Cancel edit</button>
       </div>
     </div>
@@ -3862,12 +3915,12 @@ function renderAdminCalendar(container){
   function resetSchForm(){
     editingId = null; editingEntry = null;
     editingRuleId = null;
-    $('#schFormTitle', container).textContent = '📅 New class';
+    $('#schFormTitle', container).textContent = 'New class';
     ['schDate','schType','schStart','schEnd','schTitle','schTopic','schTeacher','schRuleStart','schRuleEnd','schRuleType']
       .forEach(id=> $('#'+id,container).value='');
     $all('.schDow', container).forEach(cb=> cb.checked = false);
     $('#schBatch', container).value = '';
-    $('#saveSchedule', container).textContent = '📅 Add to schedule';
+    $('#saveSchedule', container).textContent = 'Add to schedule';
     $('#cancelEditSch', container).style.display = 'none';
     setScheduleType('onetime');
   }
@@ -3957,6 +4010,7 @@ function renderAdminCalendar(container){
         }
         await db.collection(COL.classSchedules).doc(editingId).update(payload);
         toast('Class updated');
+        if(dateChanged) pushNotify({ batchId }, 'Class rescheduled', `${title}: ${date}, ${startTime}`);
       } else {
         await db.collection(COL.classSchedules).add({
           batchId, batchName, date, startTime, endTime, title, topic, classType, teacher,
@@ -3983,7 +4037,7 @@ function renderAdminCalendar(container){
     items.forEach(c=>{
       const cancelled = c.status === 'cancelled';
       const card = el(`<div class="item-card">
-        <div class="item-top"><div class="item-icon">${cancelled?'🚫':'📅'}</div><div class="item-info">
+        <div class="item-top"><div class="item-icon">${cancelled?icon('ban',22):icon('calendar',22)}</div><div class="item-info">
           <div class="item-title" style="${cancelled?'text-decoration:line-through;opacity:.6':''}">${esc(c.title||'Class')}</div>
           <div class="item-meta">${esc(c.date||'')} · ${esc(c.startTime||'')}–${esc(c.endTime||'')}${c.topic?(' · '+esc(c.topic)):''}</div>
           <div class="item-badges">
@@ -4003,7 +4057,7 @@ function renderAdminCalendar(container){
           resetSchForm();
           editingId = c.id; editingEntry = c;
           setScheduleType('onetime');
-          $('#schFormTitle', container).textContent = '✏️ Edit class';
+          $('#schFormTitle', container).textContent = 'Edit class';
           $('#schBatch', container).value = c.batchId||'';
           $('#schDate', container).value = c.date||'';
           $('#schStart', container).value = c.startTime||'';
@@ -4012,12 +4066,13 @@ function renderAdminCalendar(container){
           $('#schTopic', container).value = c.topic||'';
           $('#schType', container).value = c.classType||'';
           $('#schTeacher', container).value = c.teacher||'';
-          $('#saveSchedule', container).textContent = '💾 Update class';
+          $('#saveSchedule', container).textContent = 'Update class';
           $('#cancelEditSch', container).style.display = '';
         } else if(b.dataset.act==='toggle'){
           try{
             await db.collection(COL.classSchedules).doc(c.id).update({ status: cancelled?'scheduled':'cancelled', updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
             toast(cancelled ? 'Restored' : 'Class cancelled');
+            if(!cancelled) pushNotify({ batchId:c.batchId }, 'Class cancelled', `${c.title||'Class'}: ${c.date}`);
           }catch(err){ console.error(err); toast('Action failed — check your connection.'); }
         } else if(b.dataset.act==='del'){
           if(!await adminConfirmSheet({ title:'Delete this class from the schedule?', lines:['Students will no longer see it. This does not affect students, enrollments, batches, content, results or payments.'], cancel:'Cancel', confirm:'Delete' })) return;
@@ -4114,6 +4169,7 @@ function renderAdminCalendar(container){
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
           });
           toast('That date is cancelled');
+          pushNotify({ batchId:r.batchId }, 'Class cancelled', `${r.title||'Class'}: ${date}`);
         }catch(err){ console.error(err); toast('Action failed — check your connection.'); }
       });
       $('.mgSaveReschedule', card).addEventListener('click', async ()=>{
@@ -4131,6 +4187,7 @@ function renderAdminCalendar(container){
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
           });
           toast('That date is rescheduled');
+          pushNotify({ batchId:r.batchId }, 'Class rescheduled', `${r.title||'Class'}: now ${newDate}, ${newStart}`);
         }catch(err){ console.error(err); toast('Action failed — check your connection.'); }
       });
       $all('.mgRemoveOverride', card).forEach(b=> b.addEventListener('click', async ()=>{
@@ -4147,7 +4204,7 @@ function renderAdminCalendar(container){
         resetSchForm();
         editingRuleId = r.id;
         setScheduleType('recurring');
-        $('#schFormTitle', container).textContent = '✏️ Edit recurring schedule';
+        $('#schFormTitle', container).textContent = 'Edit recurring schedule';
         $('#schBatch', container).value = r.batchId||'';
         $('#schRuleStart', container).value = r.startDate||'';
         $('#schRuleEnd', container).value = r.endDate||'';
@@ -4158,7 +4215,7 @@ function renderAdminCalendar(container){
         $('#schRuleType', container).value = r.classType||'';
         $('#schTeacher', container).value = r.teacher||'';
         $all('.schDow', container).forEach(cb=> cb.checked = (r.daysOfWeek||[]).includes(Number(cb.value)));
-        $('#saveSchedule', container).textContent = '💾 Update recurring schedule';
+        $('#saveSchedule', container).textContent = 'Update recurring schedule';
         $('#cancelEditSch', container).style.display = '';
       });
       $('[data-act="toggle"]', card).addEventListener('click', async ()=>{
@@ -4434,4 +4491,53 @@ async function renderAsgList(body, results){
     if(!shown.length) list.innerHTML = '<div class="card">Nothing here yet.</div>';
   }
   find.addEventListener('input', paint); sels.forEach(x=> x.addEventListener('change', paint)); paint();
+}
+
+/* "Choose file" under an image link box: uploads to the Images folder and fills the box. */
+async function shrinkImage(file){
+  if(file.size <= 1024*1024) return file;
+  const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width*k); c.height = Math.round(bmp.height*k);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(bmp,0,0,c.width,c.height);
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.88));
+  return new File([blob], file.name, { type:'image/jpeg' });
+}
+document.addEventListener('change', async e => {
+  const pick = e.target, target = pick.dataset && pick.dataset.up && document.getElementById(pick.dataset.up);
+  if(!target || !pick.files[0]) return;
+  const done = busy('Uploading');
+  try{
+    const file = await shrinkImage(pick.files[0]);
+    if(file.size > 10*1024*1024) throw new Error('over 10 MB');
+    const out = await asgCall({ action:'putimage', name:file.name, type:file.type, data:await asgBase64(file) });
+    target.value = resolveImageUrl('https://drive.google.com/file/d/' + out.id + '/view');
+    target.dispatchEvent(new Event('input', { bubbles:true }));
+    toast('Image added');
+  }catch(err){ console.error(err); toast('Upload failed'); }
+  finally{ pick.value = ''; done(); }
+});
+
+/* Sends a push through Apps Script. A failure never undoes the save that came before it. */
+function pushNotify(target, title, body, open){
+  asgCall(Object.assign({ action:'notify', title, body, open: open || '' }, target))
+    .catch(e=>{ console.error(e); toast('Saved, but not notified'); });
+}
+
+/* Who tapped "Got it" on an announcement. Read once per tap; no listener. */
+async function toggleSeen(card, a){
+  const open = card.querySelector('.seen-list');
+  if(open){ open.remove(); return; }
+  const box = el('<div class="seen-list item-meta" style="margin-top:8px">Loading…</div>');
+  card.appendChild(box);
+  try{
+    let q = db.collection('students');
+    if(a.batchId !== GENERAL_BATCH_ID) q = q.where('activeBatchIds', 'array-contains', a.batchId);
+    const yes = [], no = [];
+    (await q.get()).forEach(d=>{
+      const s = d.data();
+      if(s.active !== false) ((s.readAnnouncementIds || []).includes(a.id) ? yes : no).push(s.fullName || s.email || 'Student');
+    });
+    const names = list => list.sort().map(esc).join(', ') || 'None';
+    box.innerHTML = `<b>Seen ${yes.length} of ${yes.length + no.length}</b><div>${names(yes)}</div><b>Not yet</b><div>${names(no)}</div>`;
+  }catch(e){ console.error(e); box.textContent = 'Could not load'; }
 }

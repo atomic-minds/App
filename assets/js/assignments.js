@@ -19,12 +19,17 @@ function asgPaperHtml(text){
   return String(text||'').trim().split(/\n(?=\s*(?:\d+[.)]|\(?[a-h]\))\s)/).filter(Boolean).map(q=>
     `<div class="asg-q">${esc(q.trim()).replace(/\[(\d+(?:\.\d+)?)\s*M\]/g, '<span class="asg-mk">$1 marks</span>')}</div>`).join('');
 }
+const ASG_BUSY = { delete:'Deleting', delnote:'Deleting', upload:'Uploading', putnote:'Uploading', putimage:'Uploading',
+  putpaper:'Uploading', putkey:'Uploading', putreport:'Publishing', aicheck:'Checking with AI', notelock:'Saving' };
 async function asgCall(body){
-  body.token = await firebase.auth().currentUser.getIdToken();
-  const res = await fetch(ASG_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body) });
-  const out = await res.json();
-  if(!out.ok) throw new Error(out.error);
-  return out;
+  const done = ASG_BUSY[body.action] ? busy(ASG_BUSY[body.action]) : null;
+  try{
+    body.token = await firebase.auth().currentUser.getIdToken();
+    const res = await fetch(ASG_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body) });
+    const out = await res.json();
+    if(!out.ok) throw new Error(out.error);
+    return out;
+  }finally{ if(done) done(); }
 }
 async function asgEncode(input){
   const files = Array.from(input.files);
@@ -258,6 +263,7 @@ function openCopy(a, sub, key, admin, done){
     await db.collection('submissions').doc(key).update({ status:'published', marks:+$('.asg-mark', box).value, comment:$('.asg-comment', box).value.trim(), lines:marks.lines, ink:marks.ink, reportId });
     await asgSaveDraft(box, sub, key).catch(e=> console.error(e));
     box.remove(); toast('Published'); done();
+    pushNotify({ studentId: key.split('_')[0] }, 'Answer copy checked', 'Your marks are ready in Assignments.');
   };
   if(admin) $('.asg-pdf', box).addEventListener('click', e=>{
     const b = e.currentTarget; b.disabled = true;

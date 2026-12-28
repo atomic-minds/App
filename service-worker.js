@@ -51,6 +51,16 @@ self.addEventListener('activate', (event) => {
 // to show Announcements; otherwise open the app straight onto Announcements.
 // This is NOT push: nothing here runs unless the student taps a notification
 // that the page itself displayed. No data is fetched or written here.
+// Real push from Firebase Cloud Messaging (data-only messages sent by Code.gs).
+self.addEventListener('push', (event) => {
+  let d = {};
+  try { d = event.data.json().data || {}; } catch (err) { /* not ours */ }
+  if (!d.title) return;
+  event.waitUntil(self.registration.showNotification(d.title, {
+    body: d.body || '', icon: 'assets/icons/icon-192.png', data: { open: d.open || '' }
+  }));
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const scopeUrl = self.registration.scope;
@@ -60,11 +70,13 @@ self.addEventListener('notificationclick', (event) => {
     const client = ours.find((c) => c.focused) || ours.find((c) => c.visibilityState === 'visible') || ours[0];
     if (client) {
       try { await client.focus(); } catch (err) { /* focus can be refused; still route the page */ }
-      client.postMessage({ type: 'tms-open-announcements' });
+      const d = event.notification.data;
+      if (!d || d.open !== '') client.postMessage({ type: 'tms-open-announcements' });
       return;
     }
     if (self.clients.openWindow) {
-      await self.clients.openWindow(new URL('./index.html?open=announcements', scopeUrl).href);
+      const d = event.notification.data;
+      await self.clients.openWindow(new URL(d && d.open === '' ? './index.html' : './index.html?open=announcements', scopeUrl).href);
     }
   })());
 });

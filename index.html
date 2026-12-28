@@ -83,7 +83,7 @@
   background:#7f77dd;color:#150a1f;border:none;border-radius:20px;padding:8px 15px;
   font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.45);cursor:pointer;
   font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  📲 Install App
+  Install App
 </button>
 
 <script>
@@ -191,6 +191,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-messaging-compat.js"></script>
 <script>window.__tmsSplashLoaded && window.__tmsSplashLoaded();</script>
 
 <script src="assets/js/tms-player.js"></script>
@@ -325,6 +326,8 @@ function validateEmail(email){
    buttons, etc. all "just work" with no per-call-site color). Call as
    icon('trash') or icon('trash', 18) for a specific pixel size. */
 const ICONS = {
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  eye: '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
@@ -375,6 +378,32 @@ function fmtDate(ts){
   const d = ts.toDate ? ts.toDate() : new Date(ts);
   return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
 }
+/* Progress popup for slow work. Blocks taps at once; the card appears after 250 ms so quick actions don't flash. */
+let BUSY_N = 0;
+function busy(label){
+  let box = $('#busyBox');
+  if(!box){ box = el('<div id="busyBox" role="status"><div><span class="spinner"></span><b></b><i>.</i><i>.</i><i>.</i></div></div>'); document.body.appendChild(box); }
+  $('b', box).textContent = label; BUSY_N++;
+  let open = true;
+  return () => { if(!open) return; open = false; setTimeout(()=>{ if(--BUSY_N === 0) box.remove(); }, 150); };
+}
+/* Every admin Firestore write shows the popup. Student background writes stay silent. */
+function watchWrites(proto, name, label){
+  const real = proto[name];
+  proto[name] = function(...args){
+    const out = real.apply(this, args);
+    if(CURRENT_ROLE === 'admin'){ const done = busy(label), t = setTimeout(done, 30000); const end = ()=>{ clearTimeout(t); done(); }; out.then(end, end); }
+    return out;
+  };
+}
+(()=>{ const f = firebase.firestore;
+  watchWrites(f.DocumentReference.prototype, 'delete', 'Deleting');
+  ['set','update'].forEach(n => watchWrites(f.DocumentReference.prototype, n, 'Saving'));
+  watchWrites(f.CollectionReference.prototype, 'add', 'Saving');
+  watchWrites(f.WriteBatch.prototype, 'commit', 'Working');
+  watchWrites(f.Firestore.prototype, 'runTransaction', 'Saving');
+})();
+
 function toast(msg){
   const t = $('#toastEl');
   t.textContent = msg;
@@ -650,7 +679,7 @@ function renderAuthScreen(){
   card.appendChild(tabs);
 
   if(STATE.justRegistered && STATE.authMode === 'login'){
-    card.appendChild(el(`<div style="background:var(--success-bg);border:1px solid var(--success-brd);color:var(--success);font-size:12.5px;padding:10px 12px;border-radius:8px;margin-bottom:12px">✅ Registration successful! Please log in below.</div>`));
+    card.appendChild(el(`<div style="background:var(--success-bg);border:1px solid var(--success-brd);color:var(--success);font-size:12.5px;padding:10px 12px;border-radius:8px;margin-bottom:12px">${icon('check',15,'ic-k')}Registration successful! Please log in below.</div>`));
     STATE.justRegistered = false;
   }
 
@@ -661,7 +690,7 @@ function renderAuthScreen(){
     errBox.classList.add('show');
   }
   if(STATE.authNotice && STATE.authNotice.screen === 'auth' && STATE.authMode === 'login'){
-    card.appendChild(el(`<div style="background:var(--success-bg);border:1px solid var(--success-brd);color:var(--success);font-size:12.5px;padding:10px 12px;border-radius:8px;margin-bottom:12px">✅ <strong>${esc(STATE.authNotice.title)}</strong><br>${esc(STATE.authNotice.body)}</div>`));
+    card.appendChild(el(`<div style="background:var(--success-bg);border:1px solid var(--success-brd);color:var(--success);font-size:12.5px;padding:10px 12px;border-radius:8px;margin-bottom:12px">${icon('check',15,'ic-k')}<strong>${esc(STATE.authNotice.title)}</strong><br>${esc(STATE.authNotice.body)}</div>`));
     STATE.authNotice = null;
   }
 
@@ -1163,6 +1192,7 @@ async function requestNotificationPermission(){
    keep that listener alive or wake it from here while the tab is
    frozen; it resumes and catches up once the tab is foregrounded again. */
 function showAnnouncementNotification(a){
+  if(PUSH_ON) return; // the push message already notifies
   if(!notificationSupport() || Notification.permission !== 'granted') return;
   if(document.visibilityState === 'visible') return;
   if(!('serviceWorker' in navigator)){
@@ -1327,7 +1357,25 @@ function homeUnreadAnnouncements(){
 function learnKey(uid, batchId){ return 'tms:lastLearning:' + uid + ':' + batchId; }
 
 let NOTIF_GEN = 0;   // bumped on every start/stop, so a slow batch-id lookup that resolves after a logout can't attach listeners for a signed-out session
+/* Real push (FCM): this device's token is kept on the student's own document; Code.gs sends to it. */
+const VAPID_KEY = 'BA41mHV7sD2ROll7nG-fJMqmcm2KdBkHA_WgQ8RWFR6K39PwGr3Yg-C-P3e8JmitOGIEHBAMBbGZ_axGoknDH_U';
+let PUSH_ON = false;
+async function registerPush(){
+  try{
+    if(CURRENT_ROLE !== 'student' || !('serviceWorker' in navigator) || !window.Notification || Notification.permission !== 'granted') return;
+    if(!firebase.messaging || !(await firebase.messaging.isSupported())) return;
+    const token = await firebase.messaging().getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
+    if(!token) return;
+    if(CURRENT_PROFILE.fcmToken !== token){
+      await db.collection('students').doc(CURRENT_USER.uid).update({ fcmToken: token });
+      CURRENT_PROFILE.fcmToken = token;
+    }
+    PUSH_ON = true;
+  }catch(e){ console.error('[push] could not register:', e); }
+}
+
 function startAnnouncementNotifications(){
+  registerPush();
   if(NOTIF_UNSUB) return;
   const gen = ++NOTIF_GEN;
   let seenIds = null; // null = first snapshot not processed yet
@@ -1355,6 +1403,7 @@ function startAnnouncementNotifications(){
 }
 
 function stopAnnouncementNotifications(){
+  if(PUSH_ON){ PUSH_ON = false; firebase.messaging().deleteToken().catch(()=>{}); if(CURRENT_PROFILE) delete CURRENT_PROFILE.fcmToken; }
   NOTIF_GEN++;
   if(NOTIF_UNSUB){ try{ NOTIF_UNSUB(); }catch(e){} NOTIF_UNSUB = null; }
   stopHomeDataListeners();
@@ -1573,13 +1622,36 @@ function dashGoCalendarOn(dateStr){
   renderScreen();
 }
 
+// Pending and recently checked assignments on the Dashboard. One-off reads, no listener.
+async function asgDashboard(slot){
+  try{
+    const uid = CURRENT_USER.uid, ids = selectedContentIds();
+    const [subs, ...lists] = await Promise.all([db.collection('submissions').where('studentId','==',uid).get(),
+      ...Array.from({ length:Math.ceil(ids.length/10) }, (_, i)=> db.collection('assignments').where('active','==',true).where('batchId','in', ids.slice(i*10, i*10+10)).get())]);
+    const mine = {}; subs.forEach(d=> mine[d.data().assignmentId] = d.data());
+    const rows = [];
+    lists.forEach(q=> q.forEach(d=>{
+      const a = d.data(), x = mine[d.id], ends = x && asgEnds(a, x);
+      if(!x || (x.status === 'writing' && !(ends && Date.now() > ends.upload))) rows.push([a.title, x ? 'Continue' : 'Pending', a.createdAt]);
+      else if(x.status === 'published' && x.submittedAt && Date.now() - x.submittedAt.toMillis() < 7*864e5) rows.push([a.title, `Checked ${x.marks}/${a.totalMarks}`, a.createdAt]);
+    }));
+    rows.sort((p,q)=> (tsToMs(q[2]) || 0) - (tsToMs(p[2]) || 0)).slice(0,3).forEach(([title, state])=>{
+      const b = el(`<button type="button" class="card wn-asg">${icon('pen',18)}<span>${esc(title)}</span><span class="badge badge-accent">${esc(state)}</span></button>`);
+      b.addEventListener('click', ()=>{ STATE.studentTab = 'assignments'; renderScreen(); });
+      slot.appendChild(b);
+    });
+  }catch(e){ console.error(e); }
+}
+
 function renderDashWhatsNext(container){
   const wrap = el(`<div>
-    <div class="card-title" style="margin:4px 2px 8px">✨ What's Next</div>
+    <div class="card-title" style="margin:4px 2px 8px">What's Next</div>
     <div data-wn="resume"></div>
+    <div data-wn="asg"></div>
     <div data-wn="other"></div>
   </div>`);
   container.appendChild(wrap);
+  asgDashboard($('[data-wn="asg"]', wrap));
   const resumeSlot = $('[data-wn="resume"]', wrap);
   const other = $('[data-wn="other"]', wrap);
   let unfinished = null;   // null = the unfinished-attempt lookup hasn't answered yet
@@ -1596,7 +1668,7 @@ function renderDashWhatsNext(container){
     const cls = homeNextClass({ includeOngoing:true, withinMs:WN_CLASS_WINDOW_MS });
     const tst = hasResume ? null : homeNextLiveTest(WN_TEST_WINDOW_MS);
     if(!hasResume && !tst && !unread.length && !cls){
-      other.appendChild(el(`<div class="card" style="text-align:center;font-size:13px;color:var(--text-dim);line-height:1.6">You're all caught up ✨<br>Nothing needs your attention right now.</div>`));
+      other.appendChild(el(`<div class="card" style="text-align:center;font-size:13px;color:var(--text-dim);line-height:1.6"><span class="wn-done"></span>You're all caught up <br>Nothing needs your attention right now.</div>`));
       return;
     }
     // Display order: 1) Resume test (above) / Upcoming Live test  2) New announcement  3) Upcoming class
@@ -1614,7 +1686,7 @@ function renderDashWhatsNext(container){
     if(unread.length){
       const a = unread[0];
       const card = el(`<div class="card">
-        <span class="badge badge-paid">🆕 New Announcement</span>
+        <span class="badge badge-paid">New Announcement</span>
         <div style="font-size:15px;font-weight:700;margin:8px 0 2px">${esc(a.title||'Announcement')}</div>
         <div style="font-size:12.5px;color:var(--text-dim);white-space:pre-wrap;overflow-wrap:anywhere">${esc(a.message||'')}</div>
         <button class="btn btn-primary" type="button" style="margin-top:12px">Got it ✓</button>
@@ -1624,7 +1696,7 @@ function renderDashWhatsNext(container){
       other.appendChild(card);
       const more = unread.length - 1;
       if(more > 0){
-        const line = el(`<button class="btn btn-ghost" type="button" style="font-size:13px;padding:10px;margin-bottom:12px">📢 ${more} new announcement${more>1?'s':''} →</button>`);
+        const line = el(`<button class="btn btn-ghost" type="button" style="font-size:13px;padding:10px;margin-bottom:12px">${icon('megaphone',15,'ic-k')}${more} new announcement${more>1?'s':''} →</button>`);
         line.addEventListener('click', ()=>{ STATE.studentTab = 'announcements'; renderScreen(); });
         other.appendChild(line);
       }
@@ -1632,7 +1704,7 @@ function renderDashWhatsNext(container){
     if(cls){
       const c = cls.c, now = Date.now(), running = cls.startMs <= now;
       other.appendChild(el(`<div class="card">
-        <span class="badge badge-accent">📅 ${running ? 'Class in progress' : 'Upcoming Class'}</span>
+        <span class="badge badge-accent">${icon('calendar',15,'ic-k')}${running ? 'Class in progress' : 'Upcoming Class'}</span>
         <div style="font-size:15px;font-weight:700;margin:8px 0 2px">${esc(c.title||'Class')}${c.topic?(' — '+esc(c.topic)):''}</div>
         <div style="font-size:12.5px;color:var(--text-dim)">${esc(homeDayLabel(c.date))} · ${esc(fmtClock12(c.startTime))}${c.endTime?(' – '+esc(fmtClock12(c.endTime))):''}</div>
       </div>`));
@@ -1665,7 +1737,7 @@ function renderDashContinueLearning(container){
     slot.innerHTML = '';
     if(!valid) return;                                    // nothing valid for THIS batch -> render nothing at all
     const wrap = el(`<div>
-      <div class="card-title" style="margin:4px 2px 8px">▶ Continue Learning</div>
+      <div class="card-title" style="margin:4px 2px 8px">${icon('play',15,'ic-k')}Continue Learning</div>
       <div class="card">
         <div style="font-size:15px;font-weight:700">${esc(item.title)}</div>
         ${item.subject?`<div style="font-size:12.5px;color:var(--text-dim);margin-top:2px">${esc(item.subject)}</div>`:''}
@@ -1847,7 +1919,7 @@ function renderAvailableBatches(box){
     box.innerHTML = '';
     if(!shown.length){ return; } // nothing to show — stay quiet rather than an empty card
     const card = el(`<div class="card">
-      <div class="card-title">📚 ${note}</div>
+      <div class="card-title">${icon('layers',15,'ic-k')}${note}</div>
       <div id="availBatchList"></div>
     </div>`);
     box.appendChild(card);
@@ -1856,7 +1928,7 @@ function renderAvailableBatches(box){
       const pending = pendingBatchIds.has(b.id);
       const row = el(`<div class="enroll-row">
         <div class="enroll-info"><div class="enroll-name">${esc(b.name)}</div>${b.description?`<div class="enroll-meta">${esc(b.description)}</div>`:''}</div>
-        ${pending ? '<span class="badge badge-accent">⏳ Requested</span>' : '<button class="btn-sm btn-success">Request to join</button>'}
+        ${pending ? "<span class=\"badge badge-accent\">"+icon('clock',15,'ic-k')+"Requested</span>" : '<button class="btn-sm btn-success">Request to join</button>'}
       </div>`);
       if(!pending){
         $('button', row).addEventListener('click', ()=> requestBatchJoin(b, box));
@@ -2239,12 +2311,12 @@ function renderCalendarTab(container){
   function paintUpcoming(){
     upBox.innerHTML = '';
     if(!homeReady()) return;
-    upBox.appendChild(el(`<div class="card-title" style="margin:14px 0 8px">⏭ Upcoming Class</div>`));
+    upBox.appendChild(el(`<div class="card-title" style="margin:14px 0 8px">${icon('play',15,'ic-k')}Upcoming Class</div>`));
     const nx = homeNextClass({ includeOngoing:false });
     if(!nx){ upBox.appendChild(el(`<div class="empty-state" style="padding:16px 20px">No upcoming classes.</div>`)); return; }
     const c = nx.c;
     const card = el(`<div class="item-card">
-      <div class="item-top"><div class="item-icon">📅</div><div class="item-info">
+      <div class="item-top"><div class="item-icon">${icon('calendar',15,'ic-k')}</div><div class="item-info">
         <div class="item-title">${esc(c.title||'Class')}${c.topic?(' — '+esc(c.topic)):''}</div>
         <div class="item-meta">${esc(homeDayLabel(c.date))} · ${esc(fmtClock12(c.startTime))}</div>
         <div class="item-badges"><span class="badge badge-muted">${esc(c.batchName||'')}</span></div>
@@ -2359,7 +2431,7 @@ function renderDaySchedule(box, items){
   dayItems.forEach(c=>{
     const cancelled = c.status === 'cancelled';
     const card = el(`<div class="item-card">
-      <div class="item-top"><div class="item-icon">${cancelled?'🚫':'📅'}</div><div class="item-info">
+      <div class="item-top"><div class="item-icon">${cancelled?icon('ban',22):icon('calendar',22)}</div><div class="item-info">
         <div class="item-title" style="${cancelled?'text-decoration:line-through;opacity:.6':''}">${esc(c.title||'Class')}</div>
         <div class="item-meta">${esc(c.startTime||'')} – ${esc(c.endTime||'')}${c.topic?(' · '+esc(c.topic)):''}${c.teacher?(' · '+esc(c.teacher)):''}</div>
         <div class="item-badges">
@@ -2376,7 +2448,7 @@ function renderDaySchedule(box, items){
 
 function renderClassesTab(container){
   const subTabs = el(`<div class="tab-filter">
-    <button data-sub="recorded">📹 Recorded</button>
+    <button data-sub="recorded">${icon('video',15,'ic-k')}Recorded</button>
     <button data-sub="live">${icon('live',14,'ic-k ic-live')}Live Class</button>
   </div>`);
   $all('button', subTabs).forEach(b=> b.classList.toggle('active', b.dataset.sub===STATE.classesSubTab));
@@ -2410,12 +2482,12 @@ function renderClassesTab(container){
 
 function renderVideoList(box, items){
   box.innerHTML = '';
-  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">🎬</div>No recorded classes yet.</div>`)); return; }
+  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">${icon('video',15,'ic-k')}</div>No recorded classes yet.</div>`)); return; }
   items.forEach(v=>{
     const card = el(`
       <div class="item-card tap-card">
         <div class="item-top">
-          <div class="item-icon">▶️</div>
+          <div class="item-icon">${icon('play',15,'ic-k')}</div>
           <div class="item-info">
             <div class="item-title">${esc(v.title||'Untitled class')}</div>
             <div class="item-meta">${esc(v.subject||'')}${v.classNo?(' · Class '+esc(v.classNo)):''}${v.chapter?(' · '+esc(v.chapter)):''}${v.duration?(' · '+esc(v.duration)):''}</div>
@@ -2433,18 +2505,18 @@ function renderLiveList(box, items){
   items.forEach(lc=>{
     const statusBadge = lc.status==='live' ? `<span class="badge badge-live">${icon('live',12,'ic-k')}Live now</span>`
       : lc.status==='ended' ? `<span class="badge badge-muted">Ended</span>`
-      : `<span class="badge badge-accent">📅 Upcoming</span>`;
+      : `<span class="badge badge-accent">${icon('calendar',15,'ic-k')}Upcoming</span>`;
     const card = el(`
       <div class="item-card">
         <div class="item-top">
-          <div class="item-icon">$${lc.status==='live'?icon('live',22,'ic-live'):lc.status==='ended'?'✅':'📅'}</div>
+          <div class="item-icon">$${lc.status==='live'?icon('live',22,'ic-live'):lc.status==='ended'?icon('check',22):icon('calendar',22)}</div>
           <div class="item-info">
             <div class="item-title">${esc(lc.title||'Live class')}</div>
             <div class="item-meta">${esc(lc.date||'')}${lc.time?(' · '+esc(lc.time)):''}${lc.subject?(' · '+esc(lc.subject)):''}</div>
             <div class="item-badges">${statusBadge}</div>
           </div>
         </div>
-        ${lc.status==='live' ? `<button class="btn btn-danger" style="margin-top:10px">🎥 Join Live Class Now</button>` : ''}
+        ${lc.status==='live' ? `<button class="btn btn-danger" style="margin-top:10px">${icon('video',15,'ic-k')}Join Live Class Now</button>` : ''}
       </div>`);
     if(lc.status==='live'){
       $('button',card).addEventListener('click', ()=>{
@@ -2606,7 +2678,7 @@ function liveStatusBadge(t){
   const s = tsToMs(t.liveStartAt), e = tsToMs(t.liveEndAt);
   if(s == null || e == null) return '<span class="badge badge-muted">No schedule set</span>';
   const now = Date.now();
-  if(now < s) return '<span class="badge badge-accent">🗓 Scheduled</span>';
+  if(now < s) return "<span class=\"badge badge-accent\">"+icon('calendar',15,'ic-k')+"Scheduled</span>";
   if(now <= e) return '<span class="badge badge-live">'+icon('live',12,'ic-k')+'Live Now</span>';
   return '<span class="badge badge-muted">Ended</span>';
 }
@@ -2921,6 +2993,16 @@ function practiceRecordToView(r, def){
 }
 
 /* -------- full-screen frame shared by the player and the review -------- */
+/* Faint name + phone over notes and tests (students only). Deters sharing; it cannot block screenshots. */
+function addWatermark(overlay){
+  if(CURRENT_ROLE !== 'student' || !CURRENT_PROFILE) return;
+  const text = esc([CURRENT_PROFILE.fullName, CURRENT_PROFILE.phone].filter(Boolean).join('  '));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="260" height="190"><text x="130" y="95" text-anchor="middle" transform="rotate(-28 130 95)" font-family="sans-serif" font-size="13" fill="#808080" fill-opacity="0.22">${text}</text></svg>`;
+  const mark = el('<div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:5"></div>');
+  mark.style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  overlay.appendChild(mark);
+}
+
 function openFullscreenFrame(title, subtitle){
   const overlay = el(`
     <div class="overlay open" style="align-items:stretch;justify-content:stretch">
@@ -2937,6 +3019,7 @@ function openFullscreenFrame(title, subtitle){
       </div>
     </div>`);
   document.body.appendChild(overlay);
+  addWatermark(overlay);
   return { overlay, frame: $('#testIframe', overlay), closeBtn: $('#closeTest', overlay), bar: $('.tms-frame-bar', overlay) };
 }
 
@@ -3017,15 +3100,15 @@ function tmsReviewBlocked(testId){
 }
 
 const TMS_WARN = {
-  first: { title:'⚠️ WARNING — TEST IN PROGRESS',
+  first: { title:'WARNING — TEST IN PROGRESS',
            lines:['You left the test screen.', 'Stay on the test.', 'Repeated violations will AUTO-SUBMIT your test.'] },
-  again: { title:'⚠️ WARNING — TEST IN PROGRESS',
+  again: { title:'WARNING — TEST IN PROGRESS',
            lines:['You left the test screen again.', 'Stay on the test.', 'Repeated violations will AUTO-SUBMIT your test.'] },
-  last:  { title:'⚠️ WARNING — TEST IN PROGRESS',
+  last:  { title:'WARNING — TEST IN PROGRESS',
            lines:['You left the test screen again.', MAX_TEST_SCREEN_VIOLATIONS + ' violations will AUTO-SUBMIT your test.'] },
-  auto:  { title:'⚠️ TEST AUTO-SUBMITTED',
+  auto:  { title:'TEST AUTO-SUBMITTED',
            lines:['Repeatedly leaving the test screen triggered automatic submission.'] },
-  back:  { title:'⚠️ TEST IN PROGRESS',
+  back:  { title:'TEST IN PROGRESS',
            lines:['You are currently attempting a test.', 'Leaving this screen may interrupt your test.', 'Please stay on the test screen until you submit.'] }
 };
 const TMS_WARN_RANK = { back:1, first:2, again:3, last:4, auto:5 };
@@ -3220,7 +3303,7 @@ function tmsPaintResumeCard(slot, onChange){
     items.forEach(({ attempt, test }) => {
       if(tmsAttemptExpired(attempt, test)){
         slot.appendChild(el(`<div class="card" style="border-color:var(--warning-brd);background:var(--warning-bg)">
-          <div style="font-weight:700;font-size:14px;color:var(--warning)">⏰ Time's up</div>
+          <div style="font-weight:700;font-size:14px;color:var(--warning)">${icon('clock',15,'ic-k')}Time's up</div>
           <div style="font-size:14px;font-weight:600;margin:4px 0 2px">${esc((test && test.title) || 'Your test')}</div>
           <div style="font-size:12px;color:var(--text-muted);line-height:1.5">${esc(attemptLabel(attempt.attemptNumber))} · finishing this automatically\u2026</div>
         </div>`));
@@ -3237,7 +3320,7 @@ function tmsPaintResumeCard(slot, onChange){
         return;
       }
       const card = el(`<div class="card" style="border-color:var(--warning-brd);background:var(--warning-bg)">
-        <div style="font-weight:700;font-size:14px;color:var(--warning)">⏳ Unfinished test</div>
+        <div style="font-weight:700;font-size:14px;color:var(--warning)">${icon('clock',15,'ic-k')}Unfinished test</div>
         <div style="font-size:14px;font-weight:600;margin:4px 0 2px">${esc((test && test.title) || 'Your test')}</div>
         <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.5">${esc(attemptLabel(attempt.attemptNumber))} · your answers and timer are kept.</div>
         <button class="btn btn-primary" type="button" data-resume>Resume Test</button></div>`);
@@ -3613,7 +3696,7 @@ function openTestHub(t, ctx){
   }
 
   function paint(list){
-    if(t.correctionPending){ body.innerHTML = `<div class="empty-state">⏳ This test is being updated by your teacher.<br>Results and review will be back in a few minutes.</div>`; return; }
+    if(t.correctionPending){ body.innerHTML = `<div class="empty-state">${icon('clock',15,'ic-k')}This test is being updated by your teacher.<br>Results and review will be back in a few minutes.</div>`; return; }
     const dur = (!isPractice && def.perQuestionSec) ? (' · ' + def.perQuestionSec + ' s/question') : ((!isPractice && def.durationMin) ? (' · ' + def.durationMin + ' min') : '');
     const lw = liveWindowState(t);
     let inprogExpired = false;
@@ -3643,7 +3726,7 @@ function openTestHub(t, ctx){
         // Same reasoning as the Dashboard card: no button, no chance to keep answering past time —
         // this fires as soon as the hub is opened, the same way a 4th violation auto-submits.
         html += `<div class="card" style="border-color:var(--warning-brd);background:var(--warning-bg)">
-          <div style="font-weight:700;font-size:14px;color:var(--warning)">⏰ Time's up</div>
+          <div style="font-weight:700;font-size:14px;color:var(--warning)">${icon('clock',15,'ic-k')}Time's up</div>
           <div style="font-size:12px;color:var(--text-muted);margin:4px 0 0;line-height:1.5">${esc(attemptLabel(inprog.attemptNumber))} is finishing automatically\u2026</div></div>`;
       } else if(inprog){
         html += `<div class="card" style="border-color:var(--warning-brd);background:var(--warning-bg)">
@@ -3821,9 +3904,9 @@ function renderTestList(box, tests, ctx, opts){
   box.innerHTML='';
   if(!tests.length){
     if(!opts.totalCount){
-      box.appendChild(el(`<div class="empty-state"><div class="icon">📝</div>No tests here yet.</div>`));
+      box.appendChild(el(`<div class="empty-state"><div class="icon">${icon('pen',15,'ic-k')}</div>No tests here yet.</div>`));
     } else {
-      const es = el(`<div class="empty-state"><div class="icon">🔍</div>No tests match your filters.</div>`);
+      const es = el(`<div class="empty-state"><div class="icon">${icon('search',15,'ic-k')}</div>No tests match your filters.</div>`);
       if(opts.onClearFilters){
         const btn = el(`<button class="btn btn-ghost" style="max-width:200px;margin:12px auto 0">✕ Clear Filters</button>`);
         btn.addEventListener('click', opts.onClearFilters);
@@ -3933,12 +4016,12 @@ function renderNotesTab(container){
 
 function renderNotesList(box, items){
   box.innerHTML='';
-  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">📄</div>No files here yet.</div>`)); return; }
+  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">${icon('file',15,'ic-k')}</div>No files here yet.</div>`)); return; }
   items.forEach(n=>{
     const card = el(`
       <div class="item-card tap-card">
         <div class="item-top">
-          <div class="item-icon">${n.fileType==='assignment'?'📝':n.downloadable?'📥':'🔒'}</div>
+          <div class="item-icon">${n.fileType==='assignment'?icon('pen',22):n.downloadable?icon('inbox',22):icon('lock',22)}</div>
           <div class="item-info">
             <div class="item-title">${esc(n.title||'Untitled file')}</div>
             <div class="item-meta">${esc(n.subject||'')}${n.size?(' · '+n.size):''}</div>
@@ -3983,7 +4066,7 @@ function driveIdFromUrl(url){
    above) rather than a live listener — the dropdown doesn't need to be
    real-time. */
 function loadActiveBatchesInto(selectEl){
-  selectEl.appendChild(el(`<option value="${esc(GENERAL_BATCH_ID)}">🎁 Free Demo</option>`));
+  selectEl.appendChild(el(`<option value="${esc(GENERAL_BATCH_ID)}">Free Demo</option>`));
   return db.collection(COL.batches).where('status','==','active').get().then(snap=>{
     const batches = []; snap.forEach(d=> batches.push({id:d.id, name:d.data().name||'(unnamed batch)'}));
     batches.sort((a,b)=> a.name.localeCompare(b.name));
@@ -4006,6 +4089,7 @@ function openPdfViewer(n){
       </div>
     </div>`);
   document.body.appendChild(overlay);
+  addWatermark(overlay);
   $('#closePdf', overlay).addEventListener('click', ()=> overlay.remove());
 }
 
@@ -4045,16 +4129,16 @@ function renderAnnouncementsTab(container){
 
 function renderAnnouncementsList(box, items){
   box.innerHTML='';
-  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">📢</div>No announcements yet.</div>`)); return; }
+  if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">${icon('megaphone',15,'ic-k')}</div>No announcements yet.</div>`)); return; }
   const readIds = new Set((CURRENT_PROFILE && CURRENT_PROFILE.readAnnouncementIds) || []);
   items.forEach(a=>{
     const isUnread = !readIds.has(a.id);
     const card = el(`<div class="item-card">
-      <div class="item-top"><div class="item-icon">📢</div><div class="item-info">
+      <div class="item-top"><div class="item-icon">${icon('megaphone',15,'ic-k')}</div><div class="item-info">
         <div class="item-title">${esc(a.title)}</div>
         <div class="item-meta" style="white-space:pre-wrap">${esc(a.message)}</div>
         <div class="item-badges">
-          ${isUnread ? '<span class="badge badge-paid">🆕 New</span>' : ''}
+          ${isUnread ? "<span class=\"badge badge-paid\">"+''+"New</span>" : ''}
           <span class="badge badge-muted">${esc(a.batchName||'')}</span>
           <span class="badge badge-muted">${fmtDate(a.createdAt)}</span>
         </div>
@@ -4098,17 +4182,17 @@ function renderProfileTab(container){
   `));
   container.appendChild(el(`
     <div class="card">
-      <div class="card-title">👤 Profile information</div>
+      <div class="card-title">${icon('user',15,'ic-k')}Profile information</div>
       <div class="field"><label>Full Name</label><input id="pfFullName" type="text" value="${esc(p.fullName||'')}" placeholder="e.g. Virat Kohli" disabled></div>
       <div class="field">
-        <label>🔒 Email</label>
+        <label>${icon('lock',15,'ic-k')}Email</label>
         <input type="text" value="${esc(p.email||'')}" disabled style="opacity:.6;cursor:not-allowed">
         <div class="hint">Controlled by your login — can't be changed here.</div>
       </div>
       <div class="field"><label>Phone Number</label><input id="pfPhone" type="tel" value="${esc(p.phone||'')}" placeholder="10-digit mobile number" disabled></div>
       <div class="field"><label>Class</label><input id="pfClass" type="text" value="${esc(p.class||'')}" disabled></div>
       <div class="field">
-        <label>🔒 Batch</label>
+        <label>${icon('lock',15,'ic-k')}Batch</label>
         <input id="pfBatchDisplay" type="text" value="Loading…" disabled style="opacity:.6;cursor:not-allowed">
         <div class="hint">Set by your teacher via batch enrollment — can't be changed here.</div>
       </div>
@@ -4120,7 +4204,7 @@ function renderProfileTab(container){
       <div class="field"><label>Date of Birth</label><input id="pfDob" type="date" value="${esc(p.dob||'')}" disabled></div>
       <div class="field"><label>Address</label><textarea id="pfAddress" placeholder="House/street, area" disabled>${esc(p.address||'')}</textarea></div>
       <div id="pfErr" style="display:none;color:var(--danger);font-size:12px;margin-bottom:10px"></div>
-      <button class="btn btn-primary" id="pfSaveBtn">✏️ Edit</button>
+      <button class="btn btn-primary" id="pfSaveBtn">${icon('edit',15,'ic-k')}Edit</button>
     </div>
   `));
   // Fields open only after an explicit Edit tap — the button then becomes Save Changes for that
@@ -4136,7 +4220,7 @@ function renderProfileTab(container){
     if(!pfEditing){
       pfEditing = true;
       pfEditableIds.forEach(id => { const f = $('#'+id, container); if(f) f.disabled = false; });
-      btn.textContent = '💾 Save Changes';
+      btn.textContent = 'Save Changes';
       const first = $('#pfFullName', container); if(first) first.focus();
       return;
     }
@@ -4167,7 +4251,7 @@ function renderProfileTab(container){
       renderScreen();
     }catch(err){
       console.error(err);
-      btn.disabled = false; btn.textContent = '💾 Save Changes';
+      btn.disabled = false; btn.textContent = 'Save Changes';
       showErr('Could not save — check your connection and try again.');
     }
   });
@@ -4188,7 +4272,7 @@ function renderProfileTab(container){
   });
   container.appendChild(el(`
     <div class="card" id="notifCard">
-      <div class="card-title">🔔 Browser Notifications</div>
+      <div class="card-title">${icon('bell',15,'ic-k')}Browser Notifications</div>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
         Get a browser notification for new announcements while the TMS is open in a background tab. This app doesn't use server-side push, so notifications won't arrive while the browser is completely closed.
       </div>
@@ -4227,6 +4311,7 @@ function renderProfileTab(container){
   refreshNotifCard();
   $('#notifEnableBtn', container).addEventListener('click', async ()=>{
     const perm = await requestNotificationPermission();
+    registerPush();
     if(perm === 'unsupported'){ toast('Not supported on this browser'); }
     refreshNotifCard();
   });
@@ -4251,7 +4336,7 @@ function renderProfileTab(container){
       });
     }, err=>{ console.error(err); });
   trackUnsub(unsub);
-  const logoutBtn = el(`<button class="btn btn-danger" style="margin-top:6px">🚪 Log out</button>`);
+  const logoutBtn = el(`<button class="btn btn-danger" style="margin-top:6px">${icon('logout',15,'ic-k')}Log out</button>`);
   logoutBtn.addEventListener('click', doLogout);
   container.appendChild(logoutBtn);
 }
