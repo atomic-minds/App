@@ -876,7 +876,7 @@ function openStudentDetail(s){
       dob: $('#sdDob', overlay).value,
       address: $('#sdAddress', overlay).value.trim(),
     };
-    btn.disabled = true; btn.textContent = 'Saving…';
+    btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span>Saving…';
     try{
       await db.collection(COL.students).doc(s.id).update(updates);
       Object.assign(s, updates);
@@ -3559,7 +3559,7 @@ function drawNoteForm(container){
     if(!file && !driveId){ toast('Could not read that link'); return; }
     const downloadable = $('#nDownload',container).value === 'yes';
     let uploadedId = '';
-    const btn = $('#uploadNote',container); btn.disabled = true; btn.textContent = file ? 'Uploading…' : 'Saving…';
+    const btn = $('#uploadNote',container); btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span>' + (file ? 'Uploading…' : 'Saving…');
     try{
       if(file){
         driveId = (await asgCall({ action:'putnote', name:file.name, type:file.type, data:await asgBase64(file), locked:!downloadable })).id;
@@ -3620,6 +3620,7 @@ function renderAdminAnnouncements(container){
   loadActiveBatchesInto($('#annBatch', container));
 
   let editingId = null, editingActive = true;
+  let editingOrig = '';
   tabs.addEventListener('click', e=>{ const b=e.target.closest('button'); if(b) showTab(b.dataset.s); });
   $('#cancelEditAnn', container).addEventListener('click', ()=> showTab('published'));
   function resetAnnForm(){
@@ -3649,16 +3650,16 @@ function renderAdminAnnouncements(container){
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         toast('Announcement updated');
-        if(editingActive) pushNotify({ batchId }, 'Announcement updated', title, 'announcements');
+        if(editingActive && editingOrig !== JSON.stringify([title, message, batchId])) pushNotify({ batchId }, 'Announcement updated', title, 'announcements', 'ann-' + editingId);
       } else {
-        await db.collection(COL.announcements).add({
+        const added = await db.collection(COL.announcements).add({
           title, message, batchId, batchName, active: true,
           createdBy: CURRENT_USER.uid,
           createdAt: firebase.firestore.FieldValue.serverTimestamp(),
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         toast('Announcement posted');
-        pushNotify({ batchId }, 'New announcement', title, 'announcements');
+        pushNotify({ batchId }, 'New announcement', title, 'announcements', 'ann-' + added.id);
       }
       resetAnnForm();
       showTab('published');
@@ -3706,6 +3707,7 @@ function renderAdminAnnouncements(container){
           await toggleSeen(card, a);
         } else if(b.dataset.act==='edit'){
           editingId = a.id; editingActive = a.active !== false;
+          editingOrig = JSON.stringify([a.title||'', a.message||'', a.batchId||'']);
           showTab('create');
           $('#annFormTitle', container).textContent = 'Edit announcement';
           $('#annTitle', container).value = a.title||'';
@@ -3714,11 +3716,13 @@ function renderAdminAnnouncements(container){
           $('#saveAnnouncement', container).textContent = 'Update announcement';
           $('#cancelEditAnn', container).style.display = '';
         } else if(b.dataset.act==='toggle'){
+          b.disabled = true;   // a double tap must not send twice
           try{
             await db.collection(COL.announcements).doc(a.id).update({ active: a.active===false, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
             toast(a.active===false ? 'Activated' : 'Deactivated');
-            if(a.active===false) pushNotify({ batchId:a.batchId }, 'New announcement', a.title, 'announcements');
+            if(a.active===false) pushNotify({ batchId:a.batchId }, 'New announcement', a.title, 'announcements', 'ann-' + a.id);
           }catch(err){ console.error(err); toast('Action failed — check your connection.'); }
+          b.disabled = false;
         }
       }));
       listBox.appendChild(card);
@@ -4399,7 +4403,7 @@ async function viewAssignment(a, batch){
       <div class="card-title">Marking scheme</div><div class="asg-paper asg-scheme">${scheme ? asgPaperHtml(scheme) : 'No typed marking scheme.'}</div>`;
     $all('.asg-paper', host).forEach(asgMath);
     if(p.files && p.files.length){
-      const holder = $('.asg-files', host); holder.textContent = 'Loading question files…';
+      const holder = $('.asg-files', host); holder.innerHTML = '<div class="spinner"></div>';
       asgCall({ action:'getpaper', assignmentId:a.id }).then(o=>{ holder.textContent = ''; return asgShowFiles(holder, o.files); })
         .catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the question files.'; });
     }
@@ -4536,8 +4540,15 @@ document.addEventListener('change', async e => {
 });
 
 /* Sends a push through Apps Script. A failure never undoes the save that came before it. */
-function pushNotify(target, title, body, open){
-  asgCall(Object.assign({ action:'notify', title, body, open: open || '' }, target))
+function pushNotify(target, title, body, open, tag){
+  asgCall(Object.assign({ action:'notify', title, body, open: open || '' }, tag ? { tag } : {}, target))
+    .then(r=>{
+      const off = (r.noDevice || 0) + (r.expired || 0);
+      const parts = [r.sent || r.failed ? `Notified ${r.sent}` : 'No devices to notify'];
+      if(r.failed) parts.push(`${r.failed} failed`);
+      if(off) parts.push(`${off} not set up`);
+      toast(parts.join(' · '));
+    })
     .catch(e=>{ console.error(e); toast('Saved, but not notified'); });
 }
 
@@ -4545,7 +4556,7 @@ function pushNotify(target, title, body, open){
 async function toggleSeen(card, a){
   const open = card.querySelector('.seen-list');
   if(open){ open.remove(); return; }
-  const box = el('<div class="seen-list item-meta" style="margin-top:8px">Loading…</div>');
+  const box = el('<div class="seen-list item-meta" style="margin-top:8px"><div class="spinner"></div></div>');
   card.appendChild(box);
   try{
     let q = db.collection('students');

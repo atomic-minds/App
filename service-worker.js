@@ -56,9 +56,21 @@ self.addEventListener('push', (event) => {
   let d = {};
   try { d = event.data.json().data || {}; } catch (err) { /* not ours */ }
   if (!d.title) return;
-  event.waitUntil(self.registration.showNotification(d.title, {
-    body: d.body || '', icon: 'assets/icons/icon-192.png', data: { open: d.open || '' }
-  }));
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const seen = wins.filter((c) => c.url.startsWith(self.registration.scope) && c.visibilityState === 'visible');
+    // App on screen: tell the page instead. iOS insists that every push shows a notification.
+    if (seen.length && !/iPad|iPhone|iPod/.test(self.navigator.userAgent)) {
+      seen.forEach((c) => c.postMessage({ type: 'tms-push', title: d.title, body: d.body || '' }));
+      return;
+    }
+    const tag = d.tag || undefined;
+    const old = tag ? await self.registration.getNotifications({ tag }) : [];
+    await self.registration.showNotification(d.title, {
+      body: d.body || '', icon: 'assets/icons/icon-192.png', data: { open: d.open || '' },
+      tag, renotify: !!tag && !old.some((n) => n.data && n.data.fallback) // don't buzz twice if the page already showed it
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {

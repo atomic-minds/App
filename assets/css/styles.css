@@ -850,3 +850,6 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 /* Announcement card: one row, like the other admin cards */
 .item-actions:has([data-act="seen"]){flex-wrap:nowrap}
 .item-actions:has([data-act="seen"]) .btn-sm{min-width:0;padding-left:8px;padding-right:8px;gap:4px}
+
+/* inline spinner for buttons and status lines */
+.spinner.sm{display:inline-block;width:13px;height:13px;margin:0 7px 0 0;vertical-align:-2px;border-width:2px;border-color:currentColor;border-top-color:transparent}

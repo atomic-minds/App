@@ -34,10 +34,14 @@ async function asgCall(body){
 async function asgEncode(input){
   const files = Array.from(input.files);
   if(files.reduce((n,f)=> n+f.size, 0) > ASG_MAX_BYTES) throw new Error('Files are over 10 MB');
-  return Promise.all(files.map(f=> new Promise((ok,no)=>{
+  return Promise.all(files.map(async f=>{
+    // Android browsers cannot show HEIC, so it is converted before upload
+    if(/hei[cf]$/i.test(f.type || f.name)) return { type:'image/jpeg', data:(await asgPhotoPage(f)).split(',')[1] };
+    return new Promise((ok,no)=>{
     const type = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : 'image/jpeg');
     const r = new FileReader(); r.onload = ()=> ok({ type, data:r.result.split(',')[1] }); r.onerror = no; r.readAsDataURL(f);
-  })));
+  });
+  }));
 }
 async function asgShowFiles(node, files){
   for(const f of files){
@@ -150,7 +154,7 @@ async function openAssignment(a, sub, uid){
     document.body.appendChild(box);
     asgMath($('.asg-paper', box));
     if(p.files && p.files.length){
-      const holder = $('.asg-files', box); holder.textContent = 'Loading question paper…';
+      const holder = $('.asg-files', box); holder.innerHTML = '<div class="spinner"></div>';
       asgCall({ action:'getpaper', assignmentId:a.id }).then(o=>{ holder.textContent = ''; return asgShowFiles(holder, o.files); })
         .catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the question paper: ' + e.message; });
     }
@@ -173,7 +177,7 @@ async function openAssignment(a, sub, uid){
     const chosen = asgPicker(box, pick);
     send.addEventListener('click', async ()=>{
       if(!chosen.ready()) return toast('Choose your answers');
-      busy = true; send.disabled = true; send.textContent = 'Uploading…';
+      busy = true; send.disabled = true; send.innerHTML = '<span class="spinner sm"></span>Uploading…';
       try{
         const out = await asgCall({ action:'upload', assignmentId:a.id, files: await chosen() });
         await ref.update({ status:'submitted', fileIds:out.fileIds, submittedAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -210,7 +214,7 @@ function asgSaveDraft(box, sub, key){
 
 // a submitted copy: the student views it; with admin=true the teacher also marks and publishes
 function openCopy(a, sub, key, admin, done){
-  const copy = '<div class="asg-down"></div><div class="asg-tools"></div><div class="asg-files">Loading copy…</div>';
+  const copy = '<div class="asg-down"></div><div class="asg-tools"></div><div class="asg-files"><div class="spinner"></div></div>';
   const box = el(`<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
     <div class="asg-title">${esc(a.title)}${admin ? ', ' + esc(admin) : ''}</div>
     ${admin ? `${copy}<details class="asg-panel"><summary>Marks and AI check</summary>
@@ -263,7 +267,7 @@ function openCopy(a, sub, key, admin, done){
     await db.collection('submissions').doc(key).update({ status:'published', marks:+$('.asg-mark', box).value, comment:$('.asg-comment', box).value.trim(), lines:marks.lines, ink:marks.ink, reportId });
     await asgSaveDraft(box, sub, key).catch(e=> console.error(e));
     box.remove(); toast('Published'); done();
-    pushNotify({ studentId: key.split('_')[0] }, 'Answer copy checked', 'Your marks are ready in Assignments.');
+    pushNotify({ studentId: key.split('_')[0] }, 'Answer copy checked', 'Your marks are ready in Assignments.', '', 'copy-' + key);
   };
   if(admin) $('.asg-pdf', box).addEventListener('click', e=>{
     const b = e.currentTarget; b.disabled = true;
@@ -585,14 +589,14 @@ function asgAiPanel(box, a, key){
   const file = $('.asg-key input', box), note = $('.asg-key .asg-pick span', box);
   file.addEventListener('change', async ()=>{
     if(!file.files.length) return;
-    btn.disabled = true; note.textContent = 'Uploading…';
+    btn.disabled = true; note.innerHTML = '<span class="spinner sm"></span>Uploading…';
     try{ await asgCall({ action:'putkey', assignmentId:a.id, files: await asgEncode(file) }); note.textContent = 'Saved: ' + Array.from(file.files).map(f=>f.name).join(', '); }
     catch(e){ console.error(e); note.textContent = 'Upload failed: ' + e.message; }
     btn.disabled = false; file.value = '';
   });
   const loaded = doc.get().then(d=>{ saved = d.exists ? d.data().text : ''; scheme.value = saved; }).catch(e=> console.error(e));
   btn.addEventListener('click', async ()=>{
-    btn.disabled = true; btn.textContent = 'Checking…'; out.innerHTML = '';
+    btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span>Checking…'; out.innerHTML = '';
     try{
       await loaded;
       const text = scheme.value.trim();
@@ -658,7 +662,7 @@ function asgPicker(box, pick){
   pick.addEventListener('change', async ()=>{
     const files = Array.from(pick.files); pick.value = '';
     if(!files.length) return;
-    send.disabled = true; note.textContent = 'Preparing pages…';
+    send.disabled = true; note.innerHTML = '<span class="spinner sm"></span>Preparing pages…';
     try{
       const doc = files.find(f=> /pdf$/i.test(f.type || f.name));
       if(doc){ pdf = doc; pages = []; }
@@ -843,7 +847,7 @@ function asgPdf(jpegs){
 }
 const asgBase64 = blob=> new Promise((ok, no)=>{ const f = new FileReader(); f.onload = ()=> ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(blob); });
 async function asgReportLinks(card, key, a){
-  const host = el('<div><div class="asg-actions"></div><div class="asg-files">Loading evaluated PDF…</div></div>');
+  const host = el('<div><div class="asg-actions"></div><div class="asg-files"><div class="spinner"></div></div></div>');
   card.after(host);
   const pages = host.lastChild;
   try{

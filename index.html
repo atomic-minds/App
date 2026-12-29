@@ -851,7 +851,7 @@ function renderAdminLoginScreen(){
     e.preventDefault();
     STATE.authError = null;
     errBox.classList.remove('show');
-    const btn = $('#aBtn',form); btn.disabled = true; btn.textContent = 'Checking…';
+    const btn = $('#aBtn',form); btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span>Checking…';
     try{
       await doAdminLogin($('#aEmail',form).value.trim(), $('#aPass',form).value);
     }catch(err){
@@ -1208,10 +1208,10 @@ function showAnnouncementNotification(a){
   const title = 'Atomic Minds';
   const body = 'New announcement' + (clipped ? (': ' + clipped) : '');
   navigator.serviceWorker.ready
-    .then(registration => registration.showNotification(title, {
+    .then(async registration => (await registration.getNotifications({ tag: 'ann-' + a.id })).length || registration.showNotification(title, {
       body,
       icon: 'assets/icons/icon-192.png',                 // same cached static asset the app already ships
-      data: { announcementId: a.id },       // read by the service worker's notificationclick handler
+      data: { announcementId: a.id, fallback: true },       // read by the service worker's notificationclick handler
       tag: 'ann-' + a.id // same id -> same OS notification slot; belt-and-suspenders against a duplicate ever stacking
     }))
     .catch(error => console.error('[notifications] could not show notification:', error));
@@ -1359,20 +1359,41 @@ function learnKey(uid, batchId){ return 'tms:lastLearning:' + uid + ':' + batchI
 let NOTIF_GEN = 0;   // bumped on every start/stop, so a slow batch-id lookup that resolves after a logout can't attach listeners for a signed-out session
 /* Real push (FCM): this device's token is kept on the student's own document; Code.gs sends to it. */
 const VAPID_KEY = 'BA41mHV7sD2ROll7nG-fJMqmcm2KdBkHA_WgQ8RWFR6K39PwGr3Yg-C-P3e8JmitOGIEHBAMBbGZ_axGoknDH_U';
-let PUSH_ON = false;
-async function registerPush(){
+let PUSH_ON = false;       // true only once this device's token is saved
+let PUSH_STATE = 'off';    // off | working | on | failed | unsupported
+let PUSH_JOB = null, PUSH_CHECKED = 0;
+function setPushState(state){ PUSH_STATE = state; document.dispatchEvent(new Event('tms-push-state')); }
+function registerPush(){
+  if(!PUSH_JOB) PUSH_JOB = doRegisterPush().finally(()=>{ PUSH_JOB = null; });
+  return PUSH_JOB;
+}
+async function doRegisterPush(){
+  let changing = false;
   try{
-    if(CURRENT_ROLE !== 'student' || !('serviceWorker' in navigator) || !window.Notification || Notification.permission !== 'granted') return;
-    if(!firebase.messaging || !(await firebase.messaging.isSupported())) return;
+    if(CURRENT_ROLE !== 'student' || !window.Notification || Notification.permission !== 'granted'){ PUSH_ON = false; return setPushState('off'); }
+    if(!('serviceWorker' in navigator) || !firebase.messaging || !(await firebase.messaging.isSupported())) return setPushState('unsupported');
+    if(!PUSH_ON) setPushState('working');
+    const uid = CURRENT_USER.uid;
     const token = await firebase.messaging().getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
-    if(!token) return;
+    if(!CURRENT_USER || CURRENT_USER.uid !== uid) return;   // signed out meanwhile
+    if(!token) throw new Error('no token');
     if(CURRENT_PROFILE.fcmToken !== token){
-      await db.collection('students').doc(CURRENT_USER.uid).update({ fcmToken: token });
+      changing = true;
+      await db.collection('students').doc(uid).update({ fcmToken: token });
       CURRENT_PROFILE.fcmToken = token;
     }
-    PUSH_ON = true;
-  }catch(e){ console.error('[push] could not register:', e); }
+    PUSH_ON = true; PUSH_CHECKED = Date.now(); setPushState('on');
+  }catch(e){
+    console.error('[push] could not register:', e);
+    if(changing) PUSH_ON = false;               // the server does not have the new token
+    setPushState(PUSH_ON ? 'on' : 'failed');    // a failed re-check does not switch off a working registration
+  }
 }
+// retry after a failure, and pick up a refreshed token when the app is reopened after a while
+window.addEventListener('online', ()=>{ if(CURRENT_ROLE === 'student' && !PUSH_ON) registerPush(); });
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'visible' && CURRENT_ROLE === 'student' && (!PUSH_ON || Date.now() - PUSH_CHECKED > 6*3600000)) registerPush();
+});
 
 function startAnnouncementNotifications(){
   registerPush();
@@ -1403,6 +1424,7 @@ function startAnnouncementNotifications(){
 }
 
 function stopAnnouncementNotifications(){
+  PUSH_STATE = 'off';
   if(PUSH_ON){ PUSH_ON = false; firebase.messaging().deleteToken().catch(()=>{}); if(CURRENT_PROFILE) delete CURRENT_PROFILE.fcmToken; }
   NOTIF_GEN++;
   if(NOTIF_UNSUB){ try{ NOTIF_UNSUB(); }catch(e){} NOTIF_UNSUB = null; }
@@ -1559,7 +1581,7 @@ function renderDashboardTab(container){
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
         <div style="font-size:17px;font-weight:700">Hi, ${esc(first)} 👋</div>
       </div>
-      <div id="dashBatchLine" style="font-size:12px;color:var(--text-muted)">Loading your batch…</div>
+      <div id="dashBatchLine" style="font-size:12px;color:var(--text-muted)"><span class="spinner sm"></span>Loading your batch…</div>
       <div id="dashBatchSelectArea"></div>
     </div>
   `));
@@ -4243,7 +4265,7 @@ function renderProfileTab(container){
       school: $('#pfSchool', container).value.trim(),
     };
     if(!gPhoneLocked) updates.guardianPhone = gPhoneCheck.value;   // a locked value is never read from the form or written
-    btn.disabled = true; btn.textContent = 'Saving…';
+    btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span>Saving…';
     try{
       await db.collection(COL.students).doc(CURRENT_USER.uid).update(updates);
       Object.assign(CURRENT_PROFILE, updates);
@@ -4274,7 +4296,7 @@ function renderProfileTab(container){
     <div class="card" id="notifCard">
       <div class="card-title">${icon('bell',15,'ic-k')}Browser Notifications</div>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
-        Get a browser notification for new announcements while the TMS is open in a background tab. This app doesn't use server-side push, so notifications won't arrive while the browser is completely closed.
+        Get notified about announcements, class changes and checked answer copies. Delivery while the app is closed depends on your phone and browser.
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <span id="notifStatusLabel" style="font-size:12px;font-weight:700"></span>
@@ -4294,25 +4316,27 @@ function renderProfileTab(container){
       hint.style.display = ''; hint.textContent = 'Browser notifications are not supported on this browser.';
       return;
     }
-    if(Notification.permission === 'granted'){
-      label.textContent = 'Notifications Enabled'; label.style.color = 'var(--success)';
-      btn.style.display = 'none';
-      hint.style.display = 'none';
-    } else if(Notification.permission === 'denied'){
-      label.textContent = 'Notifications Blocked'; label.style.color = 'var(--danger)';
-      btn.style.display = 'none';
-      hint.style.display = ''; hint.textContent = 'Notifications are blocked by your browser. You can enable them from browser/site settings.';
-    } else {
-      label.textContent = 'Not enabled'; label.style.color = 'var(--text-muted)';
-      btn.style.display = '';
-      hint.style.display = 'none';
-    }
+    const show = (text, color, note, button)=>{
+      label.textContent = text; label.style.color = `var(--${color})`;
+      hint.style.display = note ? '' : 'none'; hint.textContent = note || '';
+      btn.style.display = button ? '' : 'none'; btn.textContent = button || '';
+    };
+    if(Notification.permission === 'denied') show('Notifications Blocked', 'danger', 'Notifications are blocked by your browser. You can enable them from browser/site settings.');
+    else if(Notification.permission !== 'granted') show('Not enabled', 'text-muted', '', 'Enable Notifications');
+    else if(PUSH_STATE === 'on') show('Notifications Enabled', 'success');
+    else if(PUSH_STATE === 'unsupported') show('Only while the app is open', 'warning', 'This browser cannot receive notifications once the app is closed.');
+    else if(!navigator.onLine) show('Waiting for connection', 'text-muted', 'This device will be checked when you are back online.');
+    else if(PUSH_STATE === 'working'){ show('', 'text-muted'); label.innerHTML = '<span class="spinner sm"></span>Setting up…'; }
+    else show('Not set up yet', 'warning', 'Permission is allowed, but this device could not be registered. Check your connection and try again.', 'Try again');
   }
+  const onPush = ()=>{ if(!$('#notifStatusLabel', container)) return document.removeEventListener('tms-push-state', onPush); refreshNotifCard(); };
+  document.addEventListener('tms-push-state', onPush);
   refreshNotifCard();
+  if(window.Notification && Notification.permission === 'granted' && !PUSH_ON) registerPush();
   $('#notifEnableBtn', container).addEventListener('click', async ()=>{
     const perm = await requestNotificationPermission();
-    registerPush();
-    if(perm === 'unsupported'){ toast('Not supported on this browser'); }
+    if(perm === 'unsupported') toast('Not supported on this browser');
+    await registerPush();
     refreshNotifCard();
   });
   container.appendChild(el(`
@@ -4457,6 +4481,7 @@ function adminCodeLoadFailed(err){
   if(!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('message', ev=>{
     const d = ev && ev.data;
+    if(d && d.type === 'tms-push'){ if(CURRENT_ROLE === 'student') toast(`${d.title}: ${d.body}`); return; }
     if(!d || d.type !== 'tms-open-announcements') return;
     if(STATE.screen !== 'student' || CURRENT_ROLE !== 'student') return;   // signed out / admin: leave the app where it is
     if(TMS_ACTIVE) return;                                                  // never pull a student out of a running test
