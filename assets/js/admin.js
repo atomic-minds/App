@@ -3558,10 +3558,12 @@ function drawNoteForm(container){
     let driveId = file ? '' : driveIdFromUrl(link), driveLink = link;
     if(!file && !driveId){ toast('Could not read that link'); return; }
     const downloadable = $('#nDownload',container).value === 'yes';
+    let uploadedId = '';
     const btn = $('#uploadNote',container); btn.disabled = true; btn.textContent = file ? 'Uploading…' : 'Saving…';
     try{
       if(file){
         driveId = (await asgCall({ action:'putnote', name:file.name, type:file.type, data:await asgBase64(file), locked:!downloadable })).id;
+        uploadedId = driveId;
         driveLink = 'https://drive.google.com/file/d/' + driveId + '/view';
       }
       await db.collection(COL.notes).add({
@@ -3575,6 +3577,8 @@ function drawNoteForm(container){
       $('#nTitle',container).value=''; $('#nDriveLink',container).value=''; batchSel.value='';
     }catch(e){
       console.error(e);
+      // the file reached Drive but no note was saved; delnote keeps it if any note does use it
+      if(uploadedId) await asgCall({ action:'delnote', id:uploadedId }).catch(x=> console.error(x));
       toast('Could not save — check your connection.');
     }
     btn.disabled = false; btn.textContent = 'Save note';
@@ -3593,8 +3597,15 @@ function drawNoteForm(container){
    option added in Phase D.5.
    ================================================================ */
 function renderAdminAnnouncements(container){
+  const tabs = el(`<div class="tab-filter"><button data-s="published" class="active">Published</button><button data-s="create">Create</button></div>`);
+  container.appendChild(tabs);
+  const showTab = s => {
+    $all('button',tabs).forEach(x=> x.classList.toggle('active', x.dataset.s===s));
+    $('#annForm', container).hidden = s!=='create';
+    $('#announcementsAdminList', container).hidden = s!=='published';
+  };
   container.appendChild(el(`<div>
-    <div class="card">
+    <div class="card" id="annForm" hidden>
       <div class="card-title" id="annFormTitle">${icon('megaphone',15,'ic-k')}New announcement</div>
       <div class="field"><label>Title</label><input id="annTitle" placeholder="Class Cancelled"></div>
       <div class="field"><label>Message</label><textarea id="annMessage" style="min-height:90px" placeholder="Today's chemistry class has been postponed to tomorrow at 7 PM."></textarea></div>
@@ -3604,12 +3615,13 @@ function renderAdminAnnouncements(container){
         <button class="btn btn-ghost" id="cancelEditAnn" style="display:none">Cancel edit</button>
       </div>
     </div>
-    <div class="card-title" style="margin:14px 0 8px">All announcements</div>
     <div id="announcementsAdminList"><div class="spinner"></div></div>
   </div>`));
   loadActiveBatchesInto($('#annBatch', container));
 
-  let editingId = null;
+  let editingId = null, editingActive = true;
+  tabs.addEventListener('click', e=>{ const b=e.target.closest('button'); if(b) showTab(b.dataset.s); });
+  $('#cancelEditAnn', container).addEventListener('click', ()=> showTab('published'));
   function resetAnnForm(){
     editingId = null;
     $('#annFormTitle', container).textContent = 'New announcement';
@@ -3637,6 +3649,7 @@ function renderAdminAnnouncements(container){
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         toast('Announcement updated');
+        if(editingActive) pushNotify({ batchId }, 'Announcement updated', title, 'announcements');
       } else {
         await db.collection(COL.announcements).add({
           title, message, batchId, batchName, active: true,
@@ -3648,6 +3661,7 @@ function renderAdminAnnouncements(container){
         pushNotify({ batchId }, 'New announcement', title, 'announcements');
       }
       resetAnnForm();
+      showTab('published');
     }catch(e){
       console.error(e);
       toast('Could not save — check your connection.');
@@ -3673,16 +3687,26 @@ function renderAdminAnnouncements(container){
         </div></div>
         <div class="item-actions">
           <button class="btn-sm btn-ghost" data-act="edit">${icon('edit',15)}<span>Edit</span></button>
-          <button class="btn-sm btn-ghost" data-act="toggle">${icon(a.active===false?'check':'ban',15)}<span>${a.active===false?'Activate':'Deactivate'}</span></button>
+          <button class="btn-sm ${a.active===false?'btn-success':'btn-warning'}" data-act="toggle">${icon(a.active===false?'check':'ban',15)}<span>${a.active===false?'Activate':'Deactivate'}</span></button>
           <button class="btn-sm btn-ghost" data-act="seen">${icon('check',15)}<span>Seen</span></button>
-          <button class="btn-sm btn-danger" data-act="del">${icon('trash',15)}<span>Delete</span></button>
+          <button class="batch-menu-btn" data-act="menu" type="button" aria-label="Actions">⋮</button>
         </div>
       </div>`);
       $all('button', card).forEach(b=> b.addEventListener('click', async ()=>{
-        if(b.dataset.act==='seen'){
+        if(b.dataset.act==='menu'){
+          openActionMenu(a.title, [{ key:'del', label:'Delete', icon:'trash', danger:true }], async ()=>{
+            if(!await confirmDelete()) return;
+            try{
+              await db.collection(COL.announcements).doc(a.id).delete();
+              toast('Deleted');
+              if(editingId===a.id) resetAnnForm();
+            }catch(err){ console.error(err); toast('Delete failed'); }
+          });
+        } else if(b.dataset.act==='seen'){
           await toggleSeen(card, a);
         } else if(b.dataset.act==='edit'){
-          editingId = a.id;
+          editingId = a.id; editingActive = a.active !== false;
+          showTab('create');
           $('#annFormTitle', container).textContent = 'Edit announcement';
           $('#annTitle', container).value = a.title||'';
           $('#annMessage', container).value = a.message||'';
@@ -3693,14 +3717,8 @@ function renderAdminAnnouncements(container){
           try{
             await db.collection(COL.announcements).doc(a.id).update({ active: a.active===false, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
             toast(a.active===false ? 'Activated' : 'Deactivated');
+            if(a.active===false) pushNotify({ batchId:a.batchId }, 'New announcement', a.title, 'announcements');
           }catch(err){ console.error(err); toast('Action failed — check your connection.'); }
-        } else if(b.dataset.act==='del'){
-          if(!await adminConfirmSheet({ title:'Delete this announcement?', lines:['Students will no longer see it. This does not affect students, enrollments, batches, content, results or payments.'], cancel:'Cancel', confirm:'Delete' })) return;
-          try{
-            await db.collection(COL.announcements).doc(a.id).delete();
-            toast('Deleted');
-            if(editingId===a.id) resetAnnForm();
-          }catch(err){ console.error(err); toast('Delete failed — check your connection.'); }
         }
       }));
       listBox.appendChild(card);
@@ -4315,7 +4333,7 @@ function renderAsgCreate(container, opts){
         await batch.commit();
         if(input.files.length){
           const out = await asgCall({ action:'putpaper', assignmentId:old.id, files: await asgEncode(input) });
-          await ref.collection('paper').doc('main').update({ files:out.files });
+          if(!out.saved) await ref.collection('paper').doc('main').update({ files:out.files });
         }
         if(keyInput.files.length) await asgCall({ action:'putkey', assignmentId:old.id, files: await asgEncode(keyInput) });
         toast('Changes saved'); return opts.done();
@@ -4334,9 +4352,9 @@ function renderAsgCreate(container, opts){
       if(input.files.length || copied){
         try{
           const out = await asgCall({ action:'putpaper', assignmentId:ref.id, files: copied || await asgEncode(input) });
-          await ref.collection('paper').doc('main').update({ files:out.files });
+          if(!out.saved) await ref.collection('paper').doc('main').update({ files:out.files });
           input.value = '';
-        }catch(e){ await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
+        }catch(e){ await asgCall({ action:'delete', keys:['Q_' + ref.id] }).catch(x=> console.error(x)); await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
       }
       const keyInput = $('#aKey', root);
       if(keyInput.files.length){

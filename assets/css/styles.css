@@ -846,3 +846,7 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 #busyBox i:nth-of-type(3){animation-delay:.4s}
 @keyframes busyIn{to{opacity:1}}
 @keyframes busyDot{0%,60%,100%{opacity:.15}30%{opacity:1}}
+
+/* Announcement card: one row, like the other admin cards */
+.item-actions:has([data-act="seen"]){flex-wrap:nowrap}
+.item-actions:has([data-act="seen"]) .btn-sm{min-width:0;padding-left:8px;padding-right:8px;gap:4px}

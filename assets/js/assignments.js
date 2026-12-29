@@ -26,8 +26,8 @@ async function asgCall(body){
   try{
     body.token = await firebase.auth().currentUser.getIdToken();
     const res = await fetch(ASG_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body) });
-    const out = await res.json();
-    if(!out.ok) throw new Error(out.error);
+    const out = res.ok ? await res.json().catch(()=> null) : null;
+    if(!out || out.ok !== true) throw new Error((out && out.error) || 'Server didn’t respond. Try again');
     return out;
   }finally{ if(done) done(); }
 }
