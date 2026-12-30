@@ -3878,6 +3878,7 @@ function renderTestsTab(container){
   let currentFilter = 'all';
   let currentSubject = '';   // '' = All Subjects
   let currentSearch = '';
+  let page = 0, pageKey = '';
   typeSel.addEventListener('change', ()=>{ currentFilter = typeSel.value; renderSubjectOptions(); applyFilter(); });
   $('#stSearch', container).addEventListener('input', ()=>{
     currentSearch = $('#stSearch', container).value;
@@ -3952,7 +3953,12 @@ function renderTestsTab(container){
     if(q) filtered = filtered.filter(t=> (t.title||'').toLowerCase().includes(q));
     renderSubjectOptions();
     countLbl.textContent = allTests.length ? (filtered.length + ' of ' + allTests.length + ' test' + (allTests.length===1?'':'s')) : '';
-    renderTestList(listBox, filtered, ctx, { totalCount: allTests.length, onClearFilters: clearFilters });
+    const key = [currentFilter, currentSubject, q].join('|');
+    if(key !== pageKey){ pageKey = key; page = 0; }
+    page = Math.min(page, Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1));
+    const shown = filtered.slice(page*PAGE_SIZE, (page+1)*PAGE_SIZE);
+    renderTestList(listBox, shown, ctx, { totalCount: allTests.length, onClearFilters: clearFilters });
+    listBox.appendChild(pagerEl(page, shown.length, filtered.length > (page+1)*PAGE_SIZE, step=>{ page += step; applyFilter(); window.scrollTo(0,0); }));
   }
 }
 

@@ -89,6 +89,16 @@ function asgLeft(ms){
   return (h ? h+':' : '') + String(Math.floor(s%3600/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
 }
 
+const PAGE_SIZE = 10;
+function pagerEl(page, shown, more, go){
+  const p = el(`<div class="pager"><button class="btn-sm btn-ghost" type="button">Previous</button><span>${shown ? `${page*PAGE_SIZE+1}–${page*PAGE_SIZE+shown} · ` : ''}Page ${page+1}</span><button class="btn-sm btn-ghost" type="button">Next</button></div>`);
+  const [prev, next] = $all('button', p);
+  prev.disabled = !page; next.disabled = !more;
+  prev.onclick = ()=> go(-1); next.onclick = ()=> go(1);
+  p.hidden = !page && !more;
+  return p;
+}
+
 function renderAssignmentsTab(container){
   const root = el(`<div><div class="tab-filter"><button data-m="timed" class="active">Tests</button><button data-m="practice">Practice</button></div><input class="asg-search" type="search" placeholder="Search title"><select class="asg-subject"><option value="">All subjects</option></select><div class="asg-list"><div class="spinner"></div></div></div>`);
   container.appendChild(root);
@@ -96,7 +106,7 @@ function renderAssignmentsTab(container){
   search.addEventListener('input', ()=> paint());
   subject.addEventListener('change', ()=> paint());
   const list = $('.asg-list', root), uid = firebase.auth().currentUser.uid;
-  let mode = 'timed', items = null, subs = null;
+  let mode = 'timed', items = null, subs = null, page = 0, pageKey = '';
   function paint(){
     if(!items || !subs) return;
     const picked = subject.value, subjects = uniqueSubjects(items.filter(a=> a.active !== false && a.mode === mode));
@@ -106,7 +116,11 @@ function renderAssignmentsTab(container){
     const rows = items.filter(a=> a.active !== false && a.mode === mode && (!subject.value || normalizeSubjectKey(a.subject) === subject.value) && a.title.toLowerCase().includes(q))
       .sort((a,b)=> (b.createdAt?b.createdAt.seconds:0) - (a.createdAt?a.createdAt.seconds:0));
     list.innerHTML = rows.length ? '' : `<div class="card">${q || subject.value ? 'Nothing matches.' : 'No assignments yet.'}</div>`;
-    rows.forEach(a=>{
+    const key = [mode, subject.value, q].join('|');
+    if(key !== pageKey){ pageKey = key; page = 0; }
+    page = Math.min(page, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
+    const shown = rows.slice(page*PAGE_SIZE, (page+1)*PAGE_SIZE);
+    shown.forEach(a=>{
       const s = subs[a.id], done = s && s.status !== 'writing';
       const ends = asgEnds(a, s), over = !done && ends && Date.now() > ends.upload;
       const state = !done ? (over ? '<span class="badge badge-live">Time over</span>' : ends && ends.late ? `<span class="badge badge-paid">Late upload till ${asgClock(ends.upload)}</span>` : '')
@@ -119,6 +133,7 @@ function renderAssignmentsTab(container){
       if(b) b.addEventListener('click', ()=> done ? openCopy(a, s, uid + '_' + a.id) : s ? openAssignment(a, s, uid) : openAsgStart(a, uid));
       list.appendChild(card);
     });
+    list.appendChild(pagerEl(page, shown.length, rows.length > (page+1)*PAGE_SIZE, step=>{ page += step; paint(); window.scrollTo(0,0); }));
   }
   $('.tab-filter', root).addEventListener('click', e=>{
     const b = e.target.closest('button'); if(!b || !b.dataset.m) return;

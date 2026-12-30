@@ -240,7 +240,7 @@ function renderAdminBatches(container){
         <div class="batch-card-top">
           <div><div class="batch-name">${esc(b.name)}</div>${b.description?`<div class="batch-desc">${esc(b.description)}</div>`:''}</div>
           <div class="batch-card-side">
-            <span class="badge ${b.status==='active'?'badge-free':'badge-muted'}">${b.status==='active'?'Active':'Archived'}</span>
+            <span class="badge ${b.status==='active'?'tag-on':'badge-muted'}">${b.status==='active'?'Active':'Archived'}</span>
             <button type="button" class="batch-menu-btn" aria-label="Batch actions">⋮</button>
           </div>
         </div>
@@ -1280,7 +1280,7 @@ function renderPublishedContentSection(container, cfg){
 
   function buildCard(it){
     const off = it.active === false;
-    const badges = (cfg.badges ? cfg.badges(it) : '') + (off ? '<span class="badge badge-muted">Inactive</span>' : '') + sharedBadge(it);
+    const badges = (cfg.badges ? cfg.badges(it) : '') + (off ? '<span class="badge tag-off">Inactive</span>' : '') + sharedBadge(it);
     const card = el(`<div class="item-card">
       <div class="item-top"><div class="item-icon">${cfg.icon(it)}</div><div class="item-info">
         <div class="item-title">${esc(it.title || 'Untitled')}</div>
@@ -1579,16 +1579,6 @@ async function tmsProtectAll(tests){
   for(const t of ready){ try{ await tmsProtectTest(t.id); ok++; }catch(e){ console.error(t.id, e); failed.push(t.title); } }
   done();
   toast(`Protected ${ok}` + (failed.length ? `. Failed, left as they were: ${failed.join(', ')}` : ''));
-}
-
-const PAGE_SIZE = 10;
-function pagerEl(page, shown, more, go){
-  const p = el(`<div class="pager"><button class="btn-sm btn-ghost" type="button">Previous</button><span>${shown ? `${page*PAGE_SIZE+1}–${page*PAGE_SIZE+shown} · ` : ''}Page ${page+1}</span><button class="btn-sm btn-ghost" type="button">Next</button></div>`);
-  const [prev, next] = $all('button', p);
-  prev.disabled = !page; next.disabled = !more;
-  prev.onclick = ()=> go(-1); next.onclick = ()=> go(1);
-  p.hidden = !page && !more;
-  return p;
 }
 
 function renderPublishedTestsSection(container, getTests, opts){
@@ -3849,7 +3839,7 @@ function renderAdminAnnouncements(container){
           <div class="item-meta" style="white-space:pre-wrap">${esc(a.message)}</div>
           <div class="item-badges">
             <span class="badge badge-muted">${esc(a.batchName||'')}</span>
-            <span class="badge ${a.active===false?'badge-muted':'badge-free'}">${a.active===false?'Inactive':'Active'}</span>
+            <span class="badge ${a.active===false?'tag-off':'tag-on'}">${a.active===false?'Inactive':'Active'}</span>
             <span class="badge badge-muted">${fmtDate(a.createdAt)}</span>
           </div>
         </div></div>
@@ -3974,7 +3964,7 @@ function renderAdminBanners(container){
           <div class="item-title">${esc(b.title||'Banner')}</div>
           <div class="item-meta">Order: ${esc(String(b.order ?? 0))}</div>
           <div class="item-badges">
-            <span class="badge ${b.active===false?'badge-muted':'badge-free'}">${b.active===false?'Inactive':'Active'}</span>
+            <span class="badge ${b.active===false?'tag-off':'tag-on'}">${b.active===false?'Inactive':'Active'}</span>
             <span class="badge badge-muted">${fmtDate(b.createdAt)}</span>
           </div>
         </div></div>
@@ -4302,7 +4292,7 @@ function renderAdminCalendar(container){
           <div class="item-meta">${[r.startDate, r.endDate].map(d=> d ? esc(new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})) : '').join(' – ')}</div>
           <div class="item-badges">
             <span class="badge badge-muted">${esc(r.batchName||'')}</span>
-            ${paused?'<span class="badge badge-paid">Paused</span>':'<span class="badge badge-free">Active</span>'}
+            ${paused?'<span class="badge tag-off">Paused</span>':'<span class="badge tag-on">Active</span>'}
           </div>
         </div></div>
         <div class="item-actions">
@@ -4682,7 +4672,7 @@ async function renderAsgList(body, results){
     } else {
       shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || normalizeSubjectKey(a.subject) === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
       (full ? shown.slice(fpage*PAGE_SIZE, (fpage+1)*PAGE_SIZE) : shown).forEach(a=>{
-        const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span>${a.createdAt ? `<span>${fmtDMY(a.createdAt)}</span>` : ''}${stateDot(!!a.active)}</div>
+        const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span><i class="brk"></i>${a.createdAt ? `<span>${fmtDMY(a.createdAt)}</span>` : ''}${stateDot(!!a.active)}</div>
           <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>
           <button class="btn-sm btn-ghost">View</button><button class="batch-menu-btn" aria-label="More">⋮</button></div></div>`);
         const [act, view, more] = $all('button', card);

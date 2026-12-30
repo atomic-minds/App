@@ -866,3 +866,11 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .item-card>.item-actions>.btn-sm[data-act]{width:auto;margin:0;padding-left:6px;padding-right:6px}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0;font-size:12.5px;color:var(--text-dim)}
 [hidden].pager,.pt-filters [hidden],.asg-filters[hidden]{display:none !important}
+
+/* Status colours: Active = light purple, Inactive/Paused = yellow; Deactivate button = purple */
+.state-dot,.badge.tag-off{color:var(--warning)}
+.state-dot.on,.badge.tag-on{color:var(--accent)}
+.badge.tag-on{background:var(--surface-2);border:1px solid var(--accent)}
+.badge.tag-off{background:var(--warning-bg);border:1px solid var(--warning-brd)}
+.btn-warning{background:var(--surface-2);color:var(--accent);border-color:var(--accent)}
+.asg-meta .brk,.card .brk{flex-basis:100%;height:0;margin:0}
