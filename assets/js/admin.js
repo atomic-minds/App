@@ -2173,6 +2173,7 @@ function renderTestResultGroups(box, t, groups, opts){
         wireDelete(node, `${attemptLabel(a.attemptNumber)} · unfinished`, 'This attempt is unfinished. Deleting it means it can no longer be resumed.', () => adminDeleteAttempt(a));
       }
       rows.appendChild(node);
+      if(a.lateSeconds > 0) rows.appendChild(el(`<div class="rr-late">Received ${Math.max(1, Math.round(a.lateSeconds/60))} min after the time limit</div>`));
     });
     g.legacy.forEach(r => {
       const node = el(rowHTML('Old', esc(fmtDateShort(tsToMs(r.submittedAt))), '', `${esc(fmtMarks(r.score))}/${esc(fmtMarks(r.total))}`, false));

@@ -3897,19 +3897,40 @@ function renderTestsTab(container){
     setAttempts: (id, list) => { attemptsByTest[id] = list; applyFilter(); }
   };
 
+  // Result rows without an attemptId ("Earlier result") are rare and no new ones are made for normal tests. The first visit on a device
+  // reads all rows once and remembers which tests have them; later visits read only those tests and pasted-HTML tests.
+  const legacyKey = 'tms:legacyIds:' + CURRENT_USER.uid;
+  const known = tmsLsGet(legacyKey);
+  const haveKnown = Array.isArray(known);
+  const legacyFetched = new Set();
+  function addLegacy(snap){
+    snap.forEach(d => { const r = d.data(); if(r.attemptId) return; (legacyByTest[r.testId] = legacyByTest[r.testId] || []).push(r); });
+  }
   async function loadHistory(){
     try{
       const uid = CURRENT_USER.uid;
       const [aSnap, rSnap] = await Promise.all([
         db.collection(COL.testAttempts).where('studentId','==',uid).get(),
-        db.collection(COL.testResults).where('studentId','==',uid).get()
+        haveKnown ? null : db.collection(COL.testResults).where('studentId','==',uid).get()
       ]);
-      attemptsByTest = {}; legacyByTest = {};
+      attemptsByTest = {};
       aSnap.forEach(d => { const a = { id:d.id, ...d.data() }; (attemptsByTest[a.testId] = attemptsByTest[a.testId] || []).push(a); });
       Object.keys(attemptsByTest).forEach(k => attemptsByTest[k].sort((a,b)=> (a.attemptNumber||0)-(b.attemptNumber||0)));
-      rSnap.forEach(d => { const r = d.data(); if(r.attemptId) return; (legacyByTest[r.testId] = legacyByTest[r.testId] || []).push(r); });
+      if(rSnap){ legacyByTest = {}; addLegacy(rSnap); tmsLsSet(legacyKey, Object.keys(legacyByTest)); }
     }catch(e){ console.error('[test-engine] history load failed:', e); }
     applyFilter();
+  }
+  async function loadLegacy(){
+    if(!haveKnown) return;
+    const ids = allTests.filter(t => !legacyFetched.has(t.id) && (known.includes(t.id) || !(Array.isArray(t.questions) && t.questions.length))).map(t => t.id);
+    ids.forEach(id => legacyFetched.add(id));
+    for(let i = 0; i < ids.length; i += 30){
+      const part = ids.slice(i, i + 30);
+      try{
+        addLegacy(await db.collection(COL.testResults).where('studentId','==',CURRENT_USER.uid).where('testId','in',part).get());
+        applyFilter();
+      }catch(e){ part.forEach(id => legacyFetched.delete(id)); console.error('[test-engine] earlier results load failed:', e); }
+    }
   }
   loadHistory();
 
@@ -3925,6 +3946,7 @@ function renderTestsTab(container){
       // Tests never re-activated fall back to their creation time (createdAt), so old tests need no migration.
       allTests.sort((a,b)=> ((tsToMs(b.activatedAt)||tsToMs(b.createdAt)||0) - (tsToMs(a.activatedAt)||tsToMs(a.createdAt)||0)));
       applyFilter();
+      loadLegacy();
     }, ()=>{ listBox.innerHTML = '<div class="empty-state">Could not load — check your connection.</div>'; });
     trackUnsub(unsub);
   });
