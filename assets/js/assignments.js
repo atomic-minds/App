@@ -10,7 +10,7 @@ let asgMathReady = null;
 function asgMath(node){
   if(!asgMathReady){
     window.MathJax = { tex:{ inlineMath:[['$','$'],['\\(','\\)']], displayMath:[['$$','$$'],['\\[','\\]']] }, startup:{ typeset:false } };
-    asgMathReady = asgScript('https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js').then(()=> MathJax.startup.promise);
+    asgMathReady = asgScript('https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js').then(()=> MathJax.startup.promise);
   }
   return asgMathReady.then(()=> MathJax.typesetPromise([node])).catch(e=> console.error(e));
 }
@@ -21,16 +21,34 @@ function asgPaperHtml(text){
 }
 const ASG_BUSY = { delete:'Deleting', delnote:'Deleting', upload:'Uploading', putnote:'Uploading', putimage:'Uploading',
   putpaper:'Uploading', putkey:'Uploading', putreport:'Publishing', aicheck:'Checking with AI', notelock:'Saving' };
+const ASG_TIMEOUT = 6.5 * 60000;   // Apps Script itself stops a run at 6 minutes
+// script: the message is safe to show. unknown: the request may or may not have been carried out.
+const asgError = (message, unknown)=> Object.assign(new Error(message), { script:true, unknown });
 async function asgCall(body){
+  if(!navigator.onLine) throw asgError('You are offline', false);
   const done = ASG_BUSY[body.action] ? busy(ASG_BUSY[body.action]) : null;
+  const stop = new AbortController(), timer = setTimeout(()=> stop.abort(), ASG_TIMEOUT);
   try{
     body.token = await firebase.auth().currentUser.getIdToken();
-    const res = await fetch(ASG_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body) });
-    const out = res.ok ? await res.json().catch(()=> null) : null;
-    if(!out || out.ok !== true) throw new Error((out && out.error) || 'Server didn’t respond. Try again');
-    return out;
-  }finally{ if(done) done(); }
+    let out = null;
+    try{
+      const res = await fetch(ASG_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body), signal: stop.signal });
+      if(res.ok) out = await res.json();
+    }catch(e){ console.error(e); }
+    if(out && out.ok === true) return out;
+    if(out && out.ok === false) throw asgError(out.error || 'The server could not do that', false);
+    throw asgError('No reply from the server. Check whether it was done before trying again', true);
+  }finally{ clearTimeout(timer); if(done) done(); }
 }
+// Answer lines are written by the student and drawn in the admin's page, so only plain numbers are let through.
+function asgCleanLines(list){
+  return (Array.isArray(list) ? list : []).filter(l=> l && typeof l === 'object').map(l=>{
+    const q = Math.trunc(Number(l.q)), o = { p:Math.max(0, Math.trunc(Number(l.p)) || 0), y:Math.min(1, Math.max(0, Number(l.y) || 0)), q: q > 0 ? q : null };
+    if(l.top) o.top = true;
+    return o;
+  });
+}
+
 async function asgEncode(input){
   const files = Array.from(input.files);
   if(files.reduce((n,f)=> n+f.size, 0) > ASG_MAX_BYTES) throw new Error('Files are over 10 MB');
@@ -178,15 +196,19 @@ async function openAssignment(a, sub, uid){
     send.addEventListener('click', async ()=>{
       if(!chosen.ready()) return toast('Choose your answers');
       busy = true; send.disabled = true; send.innerHTML = '<span class="spinner sm"></span>Uploading…';
+      let uploaded = false;
       try{
         const out = await asgCall({ action:'upload', assignmentId:a.id, files: await chosen() });
+        uploaded = true;
         await ref.update({ status:'submitted', fileIds:out.fileIds, submittedAt: firebase.firestore.FieldValue.serverTimestamp() });
         clearInterval(timer); box.remove(); toast('Answers submitted');
         openCopy(a, { status:'submitted' }, uid + '_' + a.id);
       }catch(e){
         console.error(e); busy = false; send.disabled = false; send.textContent = 'Submit answers';
         let msg = $('.asg-err', box); if(!msg){ msg = el('<div class="asg-err"></div>'); send.after(msg); }
-        msg.textContent = 'Upload failed: ' + e.message;
+        msg.textContent = !uploaded ? 'Upload failed: ' + e.message
+          : e.code === 'permission-denied' ? 'Your submission was not accepted. The time may be over, so tell your teacher.'
+          : 'Your files were uploaded, but the submission was not recorded. Tap Submit answers again.';
       }
     });
   }catch(e){ console.error(e); toast('Couldn’t open it'); }
@@ -315,7 +337,7 @@ function asgAutoFit(k){
 
 function asgAnnotate(box, a, sub, key, admin){
   if(!document.getElementById('asgHand')) document.head.appendChild(el('<link id="asgHand" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&display=swap">'));
-  const state = { lines:(sub.lines || []).slice(), ink:(sub.ink || []).slice() };
+  const state = { lines:asgCleanLines(sub.lines), ink:(sub.ink || []).slice() };
   const editLines = admin || (sub.status === 'submitted' && !sub.linesDone);
   const tools = $('.asg-tools', box), foot = $('.asg-foot', box), NS = 'http://www.w3.org/2000/svg';
   let tool = admin ? 'scroll' : 'lines', sel = null;

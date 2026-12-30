@@ -31,7 +31,7 @@
     options: { skipHtmlTags: ['script','noscript','style','textarea','pre','code'] }
   };
 </script>
-<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" defer></script>
 
 <link rel="stylesheet" href="assets/css/styles.css">
 </head>
@@ -379,13 +379,17 @@ function fmtDate(ts){
   return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
 }
 /* Progress popup for slow work. Blocks taps at once; the card appears after 250 ms so quick actions don't flash. */
-let BUSY_N = 0;
+const BUSY = [];   // running operations; the popup shows the newest one still running
 function busy(label){
   let box = $('#busyBox');
   if(!box){ box = el('<div id="busyBox" role="status"><div><span class="spinner"></span><b></b><i>.</i><i>.</i><i>.</i></div></div>'); document.body.appendChild(box); }
-  $('b', box).textContent = label; BUSY_N++;
+  const op = { label };
+  BUSY.push(op); $('b', box).textContent = label;
   let open = true;
-  return () => { if(!open) return; open = false; setTimeout(()=>{ if(--BUSY_N === 0) box.remove(); }, 150); };
+  return () => { if(!open) return; open = false; setTimeout(()=>{
+    BUSY.splice(BUSY.indexOf(op), 1);
+    if(BUSY.length) $('b', box).textContent = BUSY[BUSY.length-1].label; else box.remove();
+  }, 150); };
 }
 /* Every admin Firestore write shows the popup. Student background writes stay silent. */
 function watchWrites(proto, name, label){
@@ -409,7 +413,7 @@ function toast(msg){
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(t._h);
-  t._h = setTimeout(()=>t.classList.remove('show'), 2400);
+  t._h = setTimeout(()=>t.classList.remove('show'), Math.max(2400, String(msg).length * 70));   // long messages stay longer
 }
 
 /* Shared slide-out nav drawer for both the student and admin shells.
@@ -2752,7 +2756,7 @@ const _testDefCache = new Map();
 function getTestDef(t){
   if(!t) return { engine:false };
   const sig = (t.htmlContent ? t.htmlContent.length : 0) + ':' + (Array.isArray(t.questions) ? t.questions.length : 0) +
-              ':' + [t.marksPerQuestion, t.negativeMarksPerQuestion, t.totalMarks, t.durationMinutes, t.duration, t.perQuestionSeconds].join(',') + ':' + tsToMs(t.updatedAt) + ':' + (t.shuffleQuestions === true ? 1 : 0) + ':' + (t.answerButtonLayout || '');   // updatedAt: key/option/wording edits keep the question COUNT, which used to leave a stale cached definition
+              ':' + [t.marksPerQuestion, t.negativeMarksPerQuestion, t.totalMarks, t.durationMinutes, t.duration, t.perQuestionSeconds].join(',') + ':' + tsToMs(t.updatedAt) + ':' + (t.shuffleQuestions === true ? 1 : 0) + ':' + (t.answerButtonLayout || '') + ':' + (t._keyed ? 1 : 0);   // updatedAt: key/option/wording edits keep the question COUNT, which used to leave a stale cached definition
   const hit = _testDefCache.get(t.id);
   if(hit && hit.sig === sig) return hit.def;
   const def = buildTestDef(t);
@@ -2770,6 +2774,44 @@ function tmsRandBytes(len){
   return a;
 }
 function tmsMakeId(){ let s = ''; tmsRandBytes(6).forEach(b => { s += (b % 36).toString(36); }); return s; }
+/* ---------- answer keys (Phase 6) ----------
+   Exam tests (Live/Regular) keep correct answers and explanations in tests/{id}/private/key, never in the test document.
+   Practice tests keep them inline. Marking of Live/Regular attempts happens in Apps Script (action 'grade'). */
+const tmsKeyRef = id => db.collection(COL.tests).doc(id).collection('private').doc('key');
+function tmsNoKey(q){ const c = Object.assign({}, q); delete c.correct; delete c.explainText; delete c.explainImageUrl; delete c.explainUrl; return c; }
+function tmsSplitKey(questions){
+  const items = {};
+  const pub = questions.map((q, i)=>{
+    items[qidOf(q, i)] = { correct:q.correct, explainText:q.explainText || '', explainImageUrl:q.explainImageUrl || '', explainUrl:q.explainUrl || '' };
+    return tmsNoKey(q);
+  });
+  return { pub, items };
+}
+const tmsMergeKey = (questions, items)=> questions.map((q, i)=> Object.assign({}, q, items[qidOf(q, i)] || {}));
+// The test with its answers filled in. Throws if the rules do not allow this user to read them.
+async function tmsWithKey(t){
+  if(!t || !t.secure || t._keyed) return t;
+  const s = await tmsKeyRef(t.id).get();
+  if(!s.exists) throw new Error('The answer key is missing');
+  return Object.assign({}, t, { _keyed:true, questions: tmsMergeKey(t.questions || [], s.data().items || {}) });
+}
+// What a student's review may show: answers only for practice, or once the teacher has released them.
+async function tmsReviewDef(t, def){
+  if(testKind(t) === 'practice') return def;
+  if(def.secure){
+    try{
+      const s = await db.collection(COL.tests).doc(t.id).get();
+      if(s.exists && s.data().answersReleased === true){
+        const k = await tmsKeyRef(t.id).get();
+        if(k.exists) return Object.assign({}, def, { questions: tmsMergeKey(def.questions, k.data().items || {}) });
+      }
+    }catch(e){ console.log('[review] answers not available:', e.message); }
+  }
+  return Object.assign({}, def, { questions: def.questions.map(tmsNoKey) });
+}
+// Marks a submitted attempt on the server. Safe to repeat: an already marked attempt returns the same result.
+async function tmsGrade(attemptId){ return (await asgCall({ action:'grade', attemptId })).result; }
+
 function qidOf(q, i){ return (q && typeof q.id === 'string' && q.id) ? q.id : 'q' + i; }
 function oidsOf(q, i){
   return (q && Array.isArray(q.oids) && q.oids.length === 4 && q.oids.every(x => typeof x === 'string' && x)) ? q.oids : ['a','b','c','d'].map(c => 'q' + i + c);
@@ -2850,7 +2892,7 @@ function buildTestDef(t){
     }
   }
   const valid = Array.isArray(questions) && questions.length > 0 && questions.every(q =>
-    q && typeof q === 'object' && Array.isArray(q.options) && Number.isInteger(q.correct) && q.correct >= 0 && q.correct <= 3);
+    q && typeof q === 'object' && Array.isArray(q.options) && (t.secure === true && !t._keyed || Number.isInteger(q.correct) && q.correct >= 0 && q.correct <= 3));
   if(!valid) return { engine:false };
 
   const perCorrect = typeof t.marksPerQuestion === 'number' ? t.marksPerQuestion : (parsedCorrect != null ? parsedCorrect : 1);
@@ -2859,7 +2901,7 @@ function buildTestDef(t){
   else if(parsedWrong != null && typeof t.marksPerQuestion !== 'number') perWrong = parsedWrong;
 
   const def = {
-    engine: true, questions, perCorrect, perWrong,
+    engine: true, secure: t.secure === true, questions, perCorrect, perWrong,
     durationMin: typeof t.durationMinutes === 'number' ? t.durationMinutes : (parseInt(t.duration, 10) || 0),
     layout: t.answerButtonLayout || 'grid2x2',
     shuffle: t.shuffleQuestions === true,   // Category 3 setting: random question ORDER per attempt (options are never shuffled)
@@ -2956,10 +2998,11 @@ async function createNewAttempt(t, def){
 
 // Completes the attempt exactly once (transaction re-checks status) and
 // writes the compatibility summary row testResults/{attemptId}.
-async function completeAttempt(t, def, attempt, answerDocs, result, kind){
+// Saves the chosen answers only. The score is written by Apps Script, never by the browser.
+async function completeAttempt(t, def, attempt, answerDocs){
   const uid = CURRENT_USER.uid;
   const aRef = db.collection(COL.testAttempts).doc(attempt.id);
-  const rRef = db.collection(COL.testResults).doc(attempt.id);
+  let data = { id: attempt.id, attemptNumber: attempt.attemptNumber, answers: answerDocs, submittedAt: Date.now() };
   try{
     await db.runTransaction(async tx => {
       const snap = await tx.get(aRef);
@@ -2967,39 +3010,24 @@ async function completeAttempt(t, def, attempt, answerDocs, result, kind){
       const d = snap.data();
       if(d.studentId !== uid || d.testId !== t.id) throw tmsErr('mismatch', 'This attempt does not belong to you.');
       if(d.status !== 'in-progress') throw tmsErr('already-completed', 'This attempt was already submitted.', d);
-      tx.update(aRef, {
-        status: 'completed',
-        submittedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        answers: answerDocs,
-        score: result.score, correct: result.correct, wrong: result.wrong, skipped: result.skipped, total: result.total
-      });
-      tx.set(rRef, {
-        testId: t.id, testTitle: t.title || '', studentId: uid, studentName: (CURRENT_PROFILE && CURRENT_PROFILE.fullName) || '',
-        score: result.score, total: result.total, correct: result.correct, wrong: result.wrong, skipped: result.skipped,
-        questionCount: result.questionCount, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, testType: kind,
-        submittedAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
+      tx.update(aRef, { status: 'completed', submittedAt: firebase.firestore.FieldValue.serverTimestamp(), answers: answerDocs });
     });
   }catch(e){
-    if(e && e.tmsCode === 'already-completed'){
-      return attemptToView({ id: attempt.id, ...e.extra }, def, {});
-    }
-    throw e;
+    if(!e || e.tmsCode !== 'already-completed') throw e;
+    data = { id: attempt.id, ...e.extra };
   }
-  return attemptToView({
-    id: attempt.id, attemptNumber: attempt.attemptNumber, answers: answerDocs, submittedAt: Date.now(),
-    score: result.score, total: result.total, correct: result.correct, wrong: result.wrong, skipped: result.skipped,
-    questionCount: result.questionCount
-  }, def, {});
+  if(data.score === undefined){
+    try{ Object.assign(data, await tmsGrade(attempt.id)); }
+    catch(e){ console.error('[test-engine] not marked yet:', e); }   // the answers are saved; "Get score" retries
+  }
+  return attemptToView(data, def, {});
 }
-
-/* -------- normalised "view" objects used by the review screen -------- */
 function attemptToView(a, def, extra){
   extra = extra || {};
   return {
     kind: 'attempt', attemptNumber: a.attemptNumber || 0, label: attemptLabel(a.attemptNumber || 1),
     submittedAtMs: tsToMs(a.submittedAt), score: a.score, total: a.total, correct: a.correct, wrong: a.wrong, skipped: a.skipped,
-    questionCount: a.questionCount || def.questions.length, answers: resolvedAnswerDocs(def, a.answers),
+    pending: a.score === undefined, questionCount: a.questionCount || def.questions.length, answers: resolvedAnswerDocs(def, a.answers),
     correction: tmsCorrectionInfo(a),
     studentName: extra.studentName || ''
   };
@@ -3037,7 +3065,7 @@ function openFullscreenFrame(title, subtitle){
             ${subtitle ? `<div style="font-size:10px;color:var(--text-dim)">${esc(subtitle)}</div>` : ''}
           </div>
         </div>
-        <iframe id="testIframe" style="width:100%;flex:1 1 0;min-height:0;border:none;background:#0d1117"></iframe>
+        <iframe id="testIframe" sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox" style="width:100%;flex:1 1 0;min-height:0;border:none;background:#0d1117"></iframe>
       </div>
     </div>`);
   document.body.appendChild(overlay);
@@ -3447,7 +3475,8 @@ function launchTestPlayer(t, def, opts){
   }
 
   const { overlay, frame, closeBtn, bar } = openFullscreenFrame(t.title || 'Test', boot.attemptLabel);
-  frame.srcdoc = buildTestHTML(playerMeta(t, def, durationMin), order ? order.map(j => def.questions[j]) : def.questions, boot);
+  const shown = isPractice ? def.questions : def.questions.map(tmsNoKey);
+  frame.srcdoc = buildTestHTML(playerMeta(t, def, durationMin), order ? order.map(j => shown[j]) : shown, boot);
   const post = m => { try{ frame.contentWindow.postMessage(Object.assign({ tms:1 }, m), '*'); }catch(e){} };
   const on = (bucket, target, type, fn, o) => { target.addEventListener(type, fn, o); bucket.push(() => target.removeEventListener(type, fn, o)); };
 
@@ -3603,7 +3632,7 @@ function launchTestPlayer(t, def, opts){
   }
 
   async function handleSubmit(m){
-    if(finished){ post({ type:'submitted', view: finishedView, questions: order ? def.questions : undefined }); return; }
+    if(finished){ post({ type:'submitted', view: finishedView, questions: (await tmsReviewDef(t, def)).questions }); return; }
     if(submitting) return;
     submitting = true;
     try{
@@ -3627,13 +3656,13 @@ function launchTestPlayer(t, def, opts){
         view = practiceRecordToView(rec, def);
       } else {
         if(!attempt) throw tmsErr('missing', 'No active attempt to submit.');
-        view = await completeAttempt(t, def, attempt, answerDocs, result, kind);
+        view = await completeAttempt(t, def, attempt, answerDocs);
         tmsLsDel(tmsAttemptKey(attempt.id));
       }
       finished = true; finishedView = view;
       if(!isPractice){ tmsDropUnfinished(attempt.id); endActiveMode(); }   // review unlocks, Close returns, wake lock + fullscreen released
       // the review is ALWAYS in the teacher's (definition) order — same numbering as History / Admin / correction messages; the player swaps its list when `questions` is sent
-      post({ type:'submitted', view, questions: order ? def.questions : undefined });
+      post({ type:'submitted', view, questions: (await tmsReviewDef(t, def)).questions });
       if(autoModalPending){ autoModalPending = false; showWarn('auto'); }
     }catch(err){
       console.error('[test-engine] submit failed:', err);
@@ -3708,10 +3737,10 @@ function openTestHub(t, ctx){
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <div style="min-width:0"><div style="font-size:13px;font-weight:700">${esc(o.label)}</div>
         <div style="font-size:11px;color:var(--text-dim)">${esc(fmtDateTime(o.ms))}</div></div>
-        <div style="font-size:14px;font-weight:700">${esc(fmtMarks(o.score))}/${esc(fmtMarks(o.total))}</div>
+        ${o.mark ? `<button class="btn-sm btn-ghost" data-mark="${esc(o.mark)}">Get score</button>` : `<div style="font-size:14px;font-weight:700">${esc(fmtMarks(o.score))}/${esc(fmtMarks(o.total))}</div>`}
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px">
-        <div style="font-size:11px;color:var(--text-muted)">✓ ${o.correct} correct · ✗ ${o.wrong} wrong · — ${o.skipped} unanswered</div>
+        <div style="font-size:11px;color:var(--text-muted)">${o.mark ? 'Submitted. Not marked yet' : `✓ ${o.correct} correct · ✗ ${o.wrong} wrong · — ${o.skipped} unanswered`}</div>
         ${o.rv ? `<button class="btn-sm btn-ghost" data-rv="${esc(o.rv)}">Review</button>` : ''}
       </div>
       ${o.corr ? `<div style="margin-top:5px;font-size:11px;color:var(--accent)">✎ ${esc(tmsCorrectionText(o.corr, false).line)}</div>` : ''}</div>`;
@@ -3757,7 +3786,7 @@ function openTestHub(t, ctx){
           <button class="btn btn-primary" id="hubResume">RESUME ATTEMPT</button></div>`;
       }
       html += done.length
-        ? done.slice().reverse().map(a => histRow({ label:attemptLabel(a.attemptNumber), ms:tsToMs(a.submittedAt), score:a.score, total:a.total, correct:a.correct, wrong:a.wrong, skipped:a.skipped, rv: inprog ? '' : a.id, corr: tmsCorrectionInfo(a) })).join('')
+        ? done.slice().reverse().map(a => histRow({ mark: a.score === undefined ? a.id : '', label:attemptLabel(a.attemptNumber), ms:tsToMs(a.submittedAt), score:a.score, total:a.total, correct:a.correct, wrong:a.wrong, skipped:a.skipped, rv: inprog ? '' : a.id, corr: tmsCorrectionInfo(a) })).join('')
         : (inprog ? '' : `<div class="empty-state" style="padding:14px 0">You haven\u2019t attempted this test yet.</div>`);
       if(legacy.length){
         html += `<div class="card-title" style="margin:14px 0 4px;font-size:12px">Earlier results (before attempt history)</div>`;
@@ -3789,6 +3818,11 @@ function openTestHub(t, ctx){
       const ip = list.find(a => a.status === 'in-progress');
       play({ attempt: ip });
     });
+    $all('[data-mark]', body).forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true; b.innerHTML = '<span class="spinner sm"></span>Marking…';
+      try{ await tmsGrade(b.dataset.mark); refresh(); }
+      catch(e){ console.error(e); toast('Could not get the score: ' + e.message); b.disabled = false; b.textContent = 'Get score'; }
+    }));
     $all('[data-rv]', body).forEach(b => b.addEventListener('click', async () => {
       const id = b.dataset.rv;
       if(isPractice){
@@ -3803,6 +3837,7 @@ function openTestHub(t, ctx){
         try{ const snap = await db.collection(COL.tests).doc(t.id).get(); if(snap.exists){ t2 = Object.assign({ id: t.id }, snap.data()); def2 = getTestDef(t2); } }catch(e){}
         if(t2.correctionPending){ toast('This test is being updated by your teacher. Please try again in a few minutes.'); return; }
         if(tsToMs(t2.updatedAt) !== tsToMs(t.updatedAt)){ toast('This test was just updated — refreshing your results.'); refresh(); return; }
+        def2 = await tmsReviewDef(t2, def2);
         openAttemptReview(t2, def2, attemptToView(a, def2, { studentName: (CURRENT_PROFILE && CURRENT_PROFILE.fullName) || '' }));
       }
     }));
@@ -3949,7 +3984,7 @@ function renderTestList(box, tests, ctx, opts){
       const last = done[done.length-1];
       badges += `<span class="badge badge-muted">Attempts ${list.length}/${TEST_MAX_ATTEMPTS}</span>`;
       if(t.correctionPending) badges += `<span class="badge badge-paid">Updating results…</span>`;
-      if(last && !t.correctionPending) badges += `<span class="badge badge-accent badge-score">${esc(fmtMarks(last.score))}/${esc(fmtMarks(last.total))}</span>`;   // marks obtained: highlighted, right after the attempt count
+      if(last && last.score !== undefined && !t.correctionPending) badges += `<span class="badge badge-accent badge-score">${esc(fmtMarks(last.score))}/${esc(fmtMarks(last.total))}</span>`;   // marks obtained: highlighted, right after the attempt count
       if(list.some(a => a.status === 'in-progress')) badges += `<span class="badge badge-paid">Unfinished</span>`;
     } else if(!def.engine){
       const lg = ctx.legacy(t.id); const r = lg[lg.length-1];
@@ -4366,7 +4401,7 @@ function renderProfileTab(container){
 }
 
 /* ================================================================
-   TEST PLAYER PAGE (runs inside the sandbox-less iframe)
+   TEST PLAYER PAGE (runs inside a sandboxed iframe: no access to the app, its storage or Firebase)
 
    buildTestHTML() is used in two ways:
    1) At publish time by the Manual Builder (no `boot`) — the stored
@@ -4402,7 +4437,7 @@ function buildTestHTML(meta, questions, boot){
   return `<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <script>window.MathJax={tex:{inlineMath:[['$','$']],displayMath:[['$$','$$']]}};<\/script>
-<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js" defer><\/script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js" defer><\/script>
 <style>${TMS_PLAYER_CSS}</style>${meta.hidePdf ? '<style>.pdf-actions{display:none !important}</style>' : ''}</head>
 <body oncontextmenu="return false">
 ${TMS_PLAYER_BODY}

@@ -137,11 +137,13 @@ mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden}
 .st{font-size:12px;font-weight:700;margin:6px 0}
 .st.correct{color:#4ade80}.st.wrong,.st.unans{color:#f87171}.st.notseen{color:#8b949e}
 .q-time{font-size:11px;color:#8b949e;margin:0 0 8px}
-.ropt{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid #30363d;border-radius:8px;margin-top:6px}
+.ropt{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;align-items:start;padding:8px 10px;border:1px solid #30363d;border-radius:8px;margin-top:6px}
 .ropt.correct{border-color:#22c55e;background:rgba(34,197,94,.12)}
 .ropt.wrongpick{border-color:#ef4444;background:rgba(239,68,68,.12)}
 .ropt .otext{flex:1;min-width:0;line-height:var(--o-lh);font-size:var(--o-fs)}
-.tag{margin-left:auto;font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;white-space:nowrap;flex-shrink:0}
+.ropt .tags{grid-column:2;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:6px}
+.ropt .otext{overflow-wrap:anywhere}
+.tag{font-size:10px;font-weight:700;padding:2px 7px;border-radius:10px;white-space:nowrap;flex-shrink:0}
 .tag.ok{background:rgba(34,197,94,.25);color:#4ade80}
 .tag.no{background:rgba(239,68,68,.25);color:#f87171}
 .rq-image img{max-width:100%;border-radius:8px;margin:6px 0}
@@ -673,9 +675,17 @@ function tmsPlayerMain(){
     function stateOf(i){
       var s = sel(i);
       if(s == null) return wasSeen(i) ? 'unans' : 'notseen';
+      if(typeof RQ[i].correct !== 'number') return 'answered';   // answers not released
       return s === RQ[i].correct ? 'correct' : 'wrong';
     }
+    if(v.pending){
+      var ps = $('reviewScreen');
+      ps.innerHTML = '<div class="banner" style="background:#1c2333;border-color:#7f77dd;color:#c9d1d9">Your answers are saved, but the score is not ready yet. Close this and tap \u201cGet score\u201d on the test.</div>';
+      ps.style.display = 'block'; return;
+    }
+    var hidden = !RQ.every(function(q){ return typeof q.correct === 'number'; });
     var out = '';
+    if(hidden) out += '<div class="banner" style="background:#1c2333;border-color:#7f77dd;color:#c9d1d9">Correct answers and explanations will appear after your teacher releases them.</div>';
     var mismatch = (v.answers||[]).length !== N;
     if(fresh){
       out += '<div class="banner" style="background:#0f1f14;border-color:#1f6b3a;color:#4ade80">' +
@@ -722,6 +732,7 @@ function tmsPlayerMain(){
       var st = stateOf(i), s = sel(i), qMarked = isMarked(i);
       var stText = st==='correct' ? 'Correct' :
                    st==='wrong' ? 'Wrong \u2014 your answer: '+KEYS[s]+' \u00b7 correct: '+KEYS[q.correct] :
+                   st==='answered' ? 'Your answer: '+KEYS[s] :
                    st==='unans' ? 'Unanswered (Seen)' : 'Unanswered (not seen)';
       var b = '<div class="sol '+st+(qMarked?' marked':'')+'" id="rq'+i+'" data-st="'+st+'" data-mk="'+(qMarked?'1':'0')+'">' +
         '<div class="q-num-row"><div class="q-num">Question '+(i+1)+'</div>'+(qMarked?'<span class="markBadge">\u2605 Marked</span>':'')+'</div>';
@@ -731,11 +742,11 @@ function tmsPlayerMain(){
       b += '<div class="q-time">Time Spent: '+fmtDur(timeOf(i))+'</div>';
       for(var k=0;k<4;k++){
         var ot = (q.options && q.options[k]) ? mathSafe(q.options[k]) : '';
-        var oc = 'ropt' + (k===q.correct ? ' correct' : '') + ((s===k && k!==q.correct) ? ' wrongpick' : '');
+        var oc = 'ropt' + (k===q.correct ? ' correct' : '') + ((typeof q.correct === 'number' && s===k && k!==q.correct) ? ' wrongpick' : '');
         var tags = '';
         if(k===q.correct) tags += '<span class="tag ok">Correct answer</span>';
-        if(s===k) tags += '<span class="tag '+(k===q.correct?'ok':'no')+'">Your answer</span>';
-        b += '<div class="'+oc+'"><div class="key">'+KEYS[k]+'</div><div class="otext">'+ot+'</div>'+tags+'</div>';
+        if(s===k) tags += '<span class="tag '+(k===q.correct||typeof q.correct!=='number'?'ok':'no')+'">Your answer</span>';
+        b += '<div class="'+oc+'"><div class="key">'+KEYS[k]+'</div><div class="otext">'+ot+'</div>'+(tags ? '<div class="tags">'+tags+'</div>' : '')+'</div>';
       }
       var hasEx = (q.explainText && String(q.explainText).trim()) || (q.explainImageUrl && String(q.explainImageUrl).trim()) || (q.explainUrl && String(q.explainUrl).trim());
       if(hasEx){
@@ -751,6 +762,7 @@ function tmsPlayerMain(){
            '<div class="pdf-hint">Opens your browser/device\u2019s Print dialog — choose "Save as PDF" there.</div></div>';
     var rs = $('reviewScreen');
     rs.innerHTML = out; rs.style.display = 'block';
+    if(hidden) Array.prototype.forEach.call(document.querySelectorAll('.rf[data-f="correct"], .rf[data-f="wrong"]'), function(b){ b.style.display = 'none'; });
     // Filters are display-only: they read the data-st/data-mk attributes just written above and
     // toggle visibility. They never touch answers[], scoring, timing, or issue a Firestore call.
     currentApplyReviewFilter = function(f){

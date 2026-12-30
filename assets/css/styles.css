@@ -853,3 +853,16 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 
 /* inline spinner for buttons and status lines */
 .spinner.sm{display:inline-block;width:13px;height:13px;margin:0 7px 0 0;vertical-align:-2px;border-width:2px;border-color:currentColor;border-top-color:transparent}
+
+/* Phase 7: one action row everywhere, like Published Assignments; ⋮ pinned right */
+.item-actions>.btn-sm,.card>.asg-actions>button{min-height:34px}
+.item-row .item-actions>.btn-sm,.item-card>.item-actions>.btn-sm{flex:1 1 auto;min-width:0;justify-content:center;white-space:nowrap;padding:6px 8px;font-size:12.5px}
+.item-actions>.batch-menu-btn,.item-actions .batch-menu-btn{flex:0 0 40px;width:40px;margin-left:auto}
+.card>.asg-actions>.batch-menu-btn{margin-left:auto}
+.state-dot{font-size:12px;white-space:nowrap;color:var(--text-dim)}
+.state-dot.on{color:var(--success)}
+@media (max-width:359px){.item-card>.item-actions>.btn-sm{font-size:11.5px;padding:6px 4px}}
+.item-card>.item-actions{flex-wrap:nowrap}
+.item-card>.item-actions>.btn-sm[data-act]{width:auto;margin:0;padding-left:6px;padding-right:6px}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0;font-size:12.5px;color:var(--text-dim)}
+[hidden].pager,.pt-filters [hidden],.asg-filters[hidden]{display:none !important}

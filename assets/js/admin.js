@@ -120,7 +120,10 @@ function renderAdminUpgradeRequests(container){
 function drawBatchJoinRequests(container){
   const listBox = el(`<div><div class="spinner"></div></div>`);
   container.appendChild(listBox);
-  const unsub = db.collection(COL.batchJoinRequests).onSnapshot(snap=>{
+  const real = {};
+  const ready = db.collection(COL.batches).get().then(s=> s.forEach(d=>{ real[d.id] = d.data().name; })).catch(e=> console.error(e));
+  const unsub = db.collection(COL.batchJoinRequests).onSnapshot(async snap=>{
+    await ready;
     const items = []; snap.forEach(d=> items.push({id:d.id, ...d.data()}));
     items.sort((a,b)=> (a.status==='pending'?0:1) - (b.status==='pending'?0:1));
     listBox.innerHTML = '';
@@ -134,7 +137,7 @@ function drawBatchJoinRequests(container){
           <div class="item-icon">${r.status==='pending'?icon('clock',22):r.status==='approved'?icon('check',22):'✕'}</div>
           <div class="item-info">
             <div class="item-title">${esc(r.studentName||'Student')}</div>
-            <div class="item-meta">Wants to join: ${esc(r.batchName||'Batch')} · ${fmtDate(r.requestedAt)}</div>
+            <div class="item-meta">Wants to join: ${esc(real[r.batchId]||'Unknown batch')} · ${fmtDate(r.requestedAt)}</div>
             <div class="item-badges">${badge}</div>
           </div>
         </div>
@@ -147,13 +150,14 @@ function drawBatchJoinRequests(container){
         try{
           if(b.dataset.act === 'approve'){
             const batchDoc = await db.collection(COL.batches).doc(r.batchId).get();
-            const batchData = batchDoc.exists ? batchDoc.data() : { defaultExpiryType:'lifetime', defaultExpiresAt:null };
+            if(!batchDoc.exists) return toast('That batch no longer exists');
+            const batchData = batchDoc.data();
             const existing = await db.collection(COL.enrollments).where('studentId','==',r.studentId).get();
             let already = false;
             existing.forEach(d=>{ if(d.data().batchId===r.batchId) already = true; });
             if(!already){
               await db.collection(COL.enrollments).add({
-                studentId: r.studentId, batchId: r.batchId, batchName: r.batchName,
+                studentId: r.studentId, batchId: r.batchId, batchName: batchData.name || '',
                 status:'active', expiryType: batchData.defaultExpiryType||'lifetime', expiresAt: batchData.defaultExpiresAt||null,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp(),
                 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -440,7 +444,15 @@ async function copyBatchContent(sel, srcId, dest){
   }
   for(const s of (sel.tests||[])){   // tests can be large (up to ~900 KB), so one write each
     try{
-      await db.collection(COL.tests).add(buildContentCopy('tests', s, dest));
+      const d = buildContentCopy('tests', await tmsWithKey(s), dest), ref = db.collection(COL.tests).doc(), wb = db.batch();
+      d.answersReleased = false; d.secure = testKind(d) !== 'practice'; delete d._keyed;
+      if(d.secure){
+        if(!Array.isArray(d.questions)) throw new Error('pasted-HTML exam tests cannot be copied');
+        delete d.htmlContent;
+        const sp = tmsSplitKey(d.questions); d.questions = sp.pub; wb.set(ref.collection('private').doc('key'), { items: sp.items });
+      }
+      wb.set(ref, d);
+      await wb.commit();
       res.tests++; if(testKind(s) === 'live') res.liveHidden++;
     }catch(e){ console.error(e); res.failed++; }
   }
@@ -1128,7 +1140,11 @@ function openContentEditSheet(cfg, item){
       await db.collection(cfg.col).doc(item.id).update(Object.assign({}, r.update, { updatedAt: firebase.firestore.FieldValue.serverTimestamp() }));
       toast('Saved'); ov.remove();
       if(cfg.afterSave) cfg.afterSave(item, r.update);
-    }catch(e){ console.error(e); toast('Could not save — check your connection.'); btn.disabled = false; }
+    }catch(e){
+      console.error(e);
+      if(cfg.undoSave) await cfg.undoSave(item, r.update).catch(x=> console.error(x));
+      toast(e.script ? 'Could not save: ' + e.message : 'Could not save — check your connection.'); btn.disabled = false;
+    }
   });
 }
 
@@ -1192,6 +1208,10 @@ const NOTE_CFG = {
   beforeSave: async (n, u)=>{
     u.uploaded = !!n.uploaded && u.driveId === n.driveId;
     if(u.uploaded && u.downloadable !== !!n.downloadable) await asgCall({ action:'notelock', id:n.driveId, locked:!u.downloadable });
+  },
+  // the note was not updated, so put Drive's view-only setting back to what the note says
+  undoSave: async (n, u)=>{
+    if(u.uploaded && u.downloadable !== !!n.downloadable) await asgCall({ action:'notelock', id:n.driveId, locked:!n.downloadable });
   },
   afterSave: (n, u)=>{ if(u.driveId !== n.driveId) binNoteFile(n); },
   afterDelete: binNoteFile,
@@ -1462,31 +1482,42 @@ function renderAdminTests(container){
     setTab(b.dataset.s);
   });
 
+  let unsubTests = null;
+  function ensureFull(){
+    if(unsubTests) return;
+    unsubTests = db.collection(COL.tests).onSnapshot(snap=>{
+      allTests = []; snap.forEach(d=>allTests.push({id:d.id,...d.data()}));
+      const firstLoad = !loaded;
+      loaded = true;
+      // Remember a clean answer-exposure check, so later visits can read one page only.
+      if(!snap.metadata.fromCache){
+        const open = allTests.some(t=> testKind(t) !== 'practice' && !t.secure);
+        try{ open ? localStorage.removeItem('tms:examSafe') : localStorage.setItem('tms:examSafe','1'); }catch(e){}
+      }
+      if(sub==='published' && publishedRefresh) publishedRefresh();
+      else if(sub==='results'){ if(firstLoad) draw(); else if(resultsRefresh) resultsRefresh(); }
+    }, err=>{ console.error('[admin-tests] load failed', err); toast('Could not load tests. Check your connection.'); });
+    trackUnsub(unsubTests);
+  }
+
   function draw(){
+    if(publishedRefresh) publishedRefresh.stop();
     body.innerHTML = '';
     publishedRefresh = null; resultsRefresh = null;
     if(sub==='create'){
       // Create Test doesn't depend on the test list, so it never waits on `loaded`.
       drawCreateTestSection(body, { onGoToPublished: ()=> setTab('published') });
-    } else if(!loaded){
+    } else if(sub==='results' && !loaded){
+      ensureFull();
       body.appendChild(el(`<div class="spinner"></div>`));
     } else if(sub==='results'){
       resultsRefresh = drawResultsSection(body, ()=>allTests);
     } else {
-      publishedRefresh = renderPublishedTestsSection(body, ()=>allTests, { onCreateTest: ()=> setTab('create') });
+      publishedRefresh = renderPublishedTestsSection(body, ()=> loaded ? allTests : null, { ensureFull, onCreateTest: ()=> setTab('create') });
     }
   }
   draw();
 
-  const unsubTests = db.collection(COL.tests).onSnapshot(snap=>{
-    allTests = []; snap.forEach(d=>allTests.push({id:d.id,...d.data()}));
-    const firstLoad = !loaded;
-    loaded = true;
-    if(firstLoad && sub !== 'create') draw();
-    else if(sub==='published' && publishedRefresh) publishedRefresh();
-    else if(sub==='results' && resultsRefresh) resultsRefresh();
-  }, err=>{ console.error('[admin-tests] load failed', err); });
-  trackUnsub(unsubTests);
 }
 
 /* ---------- 2.A Create Test — unchanged Manual Builder / Text Generator, just relocated
@@ -1523,6 +1554,43 @@ function drawCreateTestSection(container, opts){
 /* ---------- 2.B Published Tests — search, batch/subject/type filters, sort, Clear Filters,
    match counter, and the two distinct empty states the spec calls for. Filters run over the
    already-loaded `tests` array (getTests()) — no new Firestore query on every keystroke. ---------- */
+/* One-time move of answer keys out of student-readable test documents. A check first, then per test:
+   write the key, read it back from the server, and only then strip the test document. Attempts and results are not touched. */
+async function tmsProtectTest(id){
+  const ref = db.collection(COL.tests).doc(id), snap = await ref.get({ source:'server' });
+  const t = Object.assign({ id }, snap.data()), def = buildTestDef(t);
+  if(!def.engine || t.correctionPending || t.secure) throw new Error('not ready');
+  const qs = def.questions.map((q, i)=> Object.assign({}, q, { id:qidOf(q, i), oids:oidsOf(q, i) }));   // same ids old attempts resolve against
+  const sp = tmsSplitKey(qs);
+  if(Object.keys(sp.items).length !== qs.length) throw new Error('two questions share an id');
+  await tmsKeyRef(id).set({ items: sp.items });
+  const back = (await tmsKeyRef(id).get({ source:'server' })).data().items;
+  qs.forEach(q=>{ const k = back[q.id]; if(!k || k.correct !== q.correct || k.explainText !== (q.explainText || '') || k.explainImageUrl !== (q.explainImageUrl || '')) throw new Error('the saved key does not match'); });
+  await ref.update({ questions: sp.pub, secure:true, answersReleased:false, questionCount: qs.length, marksPerQuestion: def.perCorrect,
+    negativeMarksPerQuestion: def.perWrong, totalMarks: def.fullMarks, htmlContent: firebase.firestore.FieldValue.delete(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+}
+async function tmsProtectAll(tests){
+  const ready = tests.filter(t=> buildTestDef(t).engine && !t.correctionPending), rest = tests.filter(t=> !ready.includes(t));
+  const lines = [`${ready.length} test(s) can be protected (${ready.reduce((n,t)=> n + buildTestDef(t).questions.length, 0)} questions).`]
+    .concat(rest.map(t=> `Cannot protect "${t.title}": ${t.correctionPending ? 'a correction is running' : 'pasted HTML, rebuild it'}.`));
+  if(!await adminConfirmSheet({ title:'Protect answers (check)', lines, warn:'Run backupNow in Apps Script first.', confirm:'Protect ' + ready.length })) return;
+  const done = busy('Protecting');
+  let ok = 0, failed = [];
+  for(const t of ready){ try{ await tmsProtectTest(t.id); ok++; }catch(e){ console.error(t.id, e); failed.push(t.title); } }
+  done();
+  toast(`Protected ${ok}` + (failed.length ? `. Failed, left as they were: ${failed.join(', ')}` : ''));
+}
+
+const PAGE_SIZE = 10;
+function pagerEl(page, shown, more, go){
+  const p = el(`<div class="pager"><button class="btn-sm btn-ghost" type="button">Previous</button><span>${shown ? `${page*PAGE_SIZE+1}–${page*PAGE_SIZE+shown} · ` : ''}Page ${page+1}</span><button class="btn-sm btn-ghost" type="button">Next</button></div>`);
+  const [prev, next] = $all('button', p);
+  prev.disabled = !page; next.disabled = !more;
+  prev.onclick = ()=> go(-1); next.onclick = ()=> go(1);
+  p.hidden = !page && !more;
+  return p;
+}
+
 function renderPublishedTestsSection(container, getTests, opts){
   opts = opts || {};
   // Part L: this filter block is visually oversized on Admin -> Tests -> Published Tests.
@@ -1561,6 +1629,32 @@ function renderPublishedTestsSection(container, getTests, opts){
   const listBox = el(`<div><div class="spinner"></div></div>`);
   container.appendChild(listBox);
 
+  // Normal browsing reads one page (10 + 1 to know if Next exists). Search, filters or sort use the full list.
+  let page = 0, pageDocs = null, stopPage = null, wantFull = false, fullShown = false;
+  const cursors = [];
+  const more = el('<button class="btn-sm btn-ghost" type="button" style="margin-bottom:8px">Filters and sort</button>');
+  filterWrap.insertBefore(more, selRow);
+  const pagerBox = el('<div></div>'); container.appendChild(pagerBox);
+  function stop(){ if(stopPage) stopPage(); stopPage = null; }
+  function needFull(){ wantFull = true; page = 0; opts.ensureFull(); refresh(); }
+  function loadPage(){
+    stop(); pageDocs = null;
+    let q = db.collection(COL.tests).orderBy('createdAt','desc');
+    if(page) q = q.startAfter(cursors[page]);
+    stopPage = q.limit(PAGE_SIZE + 1).onSnapshot(snap=>{
+      pageDocs = snap.docs;
+      if(!pageDocs.length && page){ page--; return loadPage(); }
+      if(!getTests()) refresh();
+    }, err=>{ console.error(err); listBox.innerHTML = '<div class="empty-state">Could not load. Check your connection.</div>'; });
+    refresh();
+  }
+  function go(step){
+    if(step > 0 && !getTests()) cursors[page+1] = pageDocs[PAGE_SIZE-1];
+    page += step;
+    if(getTests()) refresh(); else loadPage();
+  }
+  trackUnsub(stop);
+
   function populateSelects(tests){
     const batchSel = $('#ptBatch', selRow);
     batchSel.innerHTML = batchFilterOptions(tests, ADMIN_CONTENT_BATCH); // shared with Published Classes / Notes
@@ -1574,7 +1668,7 @@ function renderPublishedTestsSection(container, getTests, opts){
   }
 
   function clearFilters(){
-    $('#ptSearch', searchWrap).value = '';
+    page = 0; $('#ptSearch', searchWrap).value = '';
     ADMIN_CONTENT_BATCH = '';
     $('#ptBatch', selRow).value = '';
     $('#ptSubject', selRow).value = '';
@@ -1584,7 +1678,13 @@ function renderPublishedTestsSection(container, getTests, opts){
   }
 
   function refresh(){
-    const tests = getTests();
+    const full = getTests();
+    selRow.hidden = selRow2.hidden = toolbar.hidden = !full;
+    more.hidden = !!full;
+    pagerBox.innerHTML = '';
+    if(!full && (wantFull || !pageDocs)){ listBox.innerHTML = '<div class="spinner"></div>'; return; }
+    if(full && !fullShown){ fullShown = true; page = 0; stop(); }
+    const tests = full || pageDocs.slice(0, PAGE_SIZE).map(d=> ({ id:d.id, ...d.data() }));
     populateSelects(tests);
     const q = ($('#ptSearch',searchWrap).value||'').trim().toLowerCase();
     const batchId = $('#ptBatch',selRow).value;
@@ -1608,9 +1708,15 @@ function renderPublishedTestsSection(container, getTests, opts){
       return sortVal==='old' ? ta-tb : tb-ta;
     });
 
-    $('#ptCount', toolbar).textContent = tests.length ? (filtered.length + ' of ' + tests.length + ' test' + (tests.length===1?'':'s')) : '';
+    $('#ptCount', toolbar).textContent = full && tests.length ? (filtered.length + ' of ' + tests.length + ' test' + (tests.length===1?'':'s')) : '';
 
     listBox.innerHTML = '';
+    const open = full ? tests.filter(t=> testKind(t) !== 'practice' && !t.secure) : [];
+    if(open.length){
+      const warn = el(`<div class="card"><div class="item-meta">${open.length} exam test(s) still expose their answers to students.</div><button class="btn btn-primary" type="button" style="margin-top:10px">Protect answers</button></div>`);
+      $('button', warn).addEventListener('click', ()=> tmsProtectAll(open));
+      listBox.appendChild(warn);
+    }
     if(!tests.length){
       const es = el(`<div class="empty-state"><div class="icon">${icon('clipboard',15,'ic-k')}</div>No published tests exist.</div>`);
       const btn = el(`<button class="btn btn-primary" style="max-width:220px;margin:12px auto 0">+ Create Test</button>`);
@@ -1628,6 +1734,11 @@ function renderPublishedTestsSection(container, getTests, opts){
       return;
     }
 
+    const last = Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1);
+    if(full && page > last) page = last;
+    pagerBox.appendChild(pagerEl(page, full ? filtered.slice(page*PAGE_SIZE, (page+1)*PAGE_SIZE).length : tests.length,
+      full ? page < last : pageDocs.length > PAGE_SIZE, go));
+    if(full) filtered = filtered.slice(page*PAGE_SIZE, (page+1)*PAGE_SIZE);
     filtered.forEach(t=>{
       const kind = testKind(t), km = TEST_KIND_META[kind];
       const created = tsToMs(t.createdAt);
@@ -1635,13 +1746,12 @@ function renderPublishedTestsSection(container, getTests, opts){
         <div class="item-top"><div class="item-icon">${km.iconLg}</div><div class="item-info">
           <div class="item-title">${esc(t.title)}</div>
           <div class="item-meta">${esc(t.subject||'')}${(t.batchName||t.batch)?(' · '+esc(t.batchName||t.batch)):''}${t.questionCount?(' · '+t.questionCount+' Qs'):''}${t.duration?(' · '+t.duration+' min'):''}</div>
-          <div class="item-meta" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px"><span>${kind === 'regular' ? '' : (km.icon + ' ' + km.label + (created ? ' · ' : ''))}${created ? ('Created '+esc(fmtDate(created))) : ''}</span>${liveStatusBadge(t)}${t.active===false?'<span class="badge badge-muted">Inactive</span>':''}${t.correctionPending?'<span class="badge badge-paid">Correcting…</span>':''}${sharedBadge(t)}</div>
+          <div class="item-meta" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px"><span>${kind === 'regular' ? '' : (km.icon + ' ' + km.label + (created ? ' · ' : ''))}${esc(fmtDMY(t.createdAt))}</span>${stateDot(t.active!==false)}${liveStatusBadge(t)}${testKind(t)==='practice' ? '' : !t.secure ? '<span class="badge badge-paid">Not exam-safe</span>' : t.answersReleased ? '<span class="badge badge-accent">Ans released</span>' : '<span class="badge badge-muted">Ans hidden</span>'}${t.correctionPending?'<span class="badge badge-paid">Correcting…</span>':''}${sharedBadge(t)}</div>
         </div></div>
         <div class="item-actions">
-          ${Array.isArray(t.questions) && t.questions.length ? `
-          <button class="btn-sm btn-ghost" data-act="edit">${icon('edit',15)}<span>Edit</span></button>` : ''}
-          <button class="btn-sm ${t.active===false?'btn-success':'btn-warning'}" data-act="toggle">${icon(t.active===false?'check':'ban',15)}<span>${t.active===false?'Activate':'Deactivate'}</span></button>
+          <button class="btn-sm ${t.active===false?'btn-success':'btn-warning'}" data-act="toggle">${t.active===false?'Activate':'Deactivate'}</button>
           ${Array.isArray(t.questions) && t.questions.length ? '<button class="btn-sm btn-ghost" data-act="view">View</button>' : ''}
+          ${t.secure && kind !== 'practice' ? `<button class="btn-sm btn-ghost" data-act="release">${t.answersReleased ? 'Hide answers' : 'Release answers'}</button>` : ''}
           <button class="batch-menu-btn" data-act="menu" type="button" aria-label="Actions">⋮</button>
         </div>
       </div>`);
@@ -1649,16 +1759,27 @@ function renderPublishedTestsSection(container, getTests, opts){
       $all('button',card).forEach(b=>b.addEventListener('click', async ()=>{
         // ⋮ → Copy / Delete: the menu just re-dispatches to the same handlers below (nothing about Copy or Delete changed).
         if(b.dataset.act==='menu'){
-          openActionMenu(t.title, (t.correctionPending ? [{ key:'resume', label:'Resume correction', icon:'refresh' }] : []).concat(structured ? [{ key:'dup', label:'Copy', icon:'layers' }] : []).concat([{ key:'del', label:'Delete', icon:'trash', danger:true }]), key=> runAct(key, b));
+          openActionMenu(t.title, (structured ? [{ key:'edit', label:'Edit', icon:'edit' }] : []).concat(t.correctionPending ? [{ key:'resume', label:'Resume correction', icon:'refresh' }] : []).concat(structured ? [{ key:'dup', label:'Copy', icon:'layers' }] : []).concat([{ key:'del', label:'Delete', icon:'trash', danger:true }]), key=> runAct(key, b));
           return;
         }
         runAct(b.dataset.act, b);
       }));
       async function runAct(act, b){
+        if(act==='edit' || act==='view' || act==='dup'){
+          try{ Object.assign(t, await tmsWithKey(t)); }catch(e){ console.error(e); return toast('Could not load the answer key'); }
+        }
+        if(act==='release'){
+          const on = t.answersReleased !== true;
+          if(on && !await adminConfirmSheet({ title:'Release answers for this test?', lines:['Students who have submitted it can see correct answers and explanations.'],
+            warn:'Students can copy or keep released answers, and reattempts stay open. Hiding later cannot undo that.', confirm:'Release' })) return;
+          try{ await db.collection(COL.tests).doc(t.id).update({ answersReleased:on }); toast(on ? 'Answers released' : 'Answers hidden'); }
+          catch(e){ console.error(e); toast('Could not update. Check your connection.'); }
+          return;
+        }
         if(act==='del'){
           if(!await confirmDelete()) return;
           b.disabled = true;
-          try{ await db.collection(COL.tests).doc(t.id).delete(); toast('Deleted'); }
+          try{ const wb = db.batch(); wb.delete(tmsKeyRef(t.id)); wb.delete(db.collection(COL.tests).doc(t.id)); await wb.commit(); toast('Deleted'); }
           catch(e){ console.error(e); toast('Could not delete — check your connection.'); b.disabled = false; }
         }
         else if(act==='edit'){ openEditTestSheet(t, { duplicate:false }); }
@@ -1674,6 +1795,7 @@ function renderPublishedTestsSection(container, getTests, opts){
           b.disabled = true;
           try{
             const activating = t.active === false;
+            if(activating && testKind(t) !== 'practice' && !t.secure){ toast('Protect its answers first (top of this list). Pasted-HTML tests must be rebuilt'); b.disabled = false; return; }
             const upd = { active: activating, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
             if(activating) upd.activatedAt = firebase.firestore.FieldValue.serverTimestamp();   // student Tests list is ordered newest-activated first (rides this existing write)
             await db.collection(COL.tests).doc(t.id).update(upd);
@@ -1690,7 +1812,15 @@ function renderPublishedTestsSection(container, getTests, opts){
   selRow2.addEventListener('change', refresh);
   $('#ptClear', toolbar).addEventListener('click', clearFilters);
 
-  refresh();
+  more.onclick = needFull;
+  const changed = ()=>{ page = 0; if(!getTests()) needFull(); };
+  filterWrap.addEventListener('input', changed, true);
+  filterWrap.addEventListener('change', changed, true);
+  let clean = false; try{ clean = localStorage.getItem('tms:examSafe') === '1'; }catch(e){}
+  if(getTests()) refresh();
+  else if(!clean || ADMIN_CONTENT_BATCH) needFull();   // answer-exposure check, or a batch filter carried over
+  else loadPage();
+  refresh.stop = stop;
   return refresh;
 }
 
@@ -1777,6 +1907,7 @@ function drawResultsSection(container, getTests){
 
   async function selectTest(t){
     pane.innerHTML = '';
+    try{ Object.assign(t, await tmsWithKey(t)); }catch(e){ console.error(e); toast('Could not load the answer key'); return; }
     const batchLbl = t.batchId === GENERAL_BATCH_ID ? 'Free Demo' : (t.batchName || t.batch || '');
     pane.appendChild(el(`<div class="card-title" style="margin-top:8px">${icon('file',15,'ic-k')}${esc(t.title)}</div>`));
     if(batchLbl) pane.appendChild(el(`<div class="item-meta" style="margin:-6px 0 10px">${esc(batchLbl)}</div>`));
@@ -1897,6 +2028,9 @@ async function loadTestResultsGroups(testId){
   await Promise.all([...groups.values()].filter(g => !g.name).map(async g => {
     try{ const s = await db.collection(COL.students).doc(g.studentId).get(); g.name = s.exists ? (s.data().fullName || '') : ''; }catch(e){}
   }));
+  for(const g of groups.values()) for(const a of g.attempts){   // mark anything submitted but not yet marked
+    if(a.status === 'completed' && a.score === undefined){ try{ Object.assign(a, await tmsGrade(a.id)); }catch(e){ console.error(e); } }
+  }
   return groups;
 }
 
@@ -1974,6 +2108,8 @@ function fmtDateShort(ms){
   if(!ms) return '—';
   return new Date(ms).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'});   // "14 Oct 26, 18:12"
 }
+function fmtDMY(ts){ const ms = tsToMs(ts); return ms ? new Date(ms).toLocaleDateString('en-GB',{day:'2-digit',month:'2-digit',year:'2-digit'}).replace(/\//g,'.') : ''; }
+function stateDot(on){ return `<span class="state-dot${on ? ' on' : ''}">● ${on ? 'Active' : 'Inactive'}</span>`; }
 function attemptShortLabel(n){ return n === 1 ? 'Main' : (n >= 2 ? 'Re-' + (n-1) : 'Attempt'); }
 /* Deletes ONE attempt (testAttempts/{id}) and its result row (testResults/{id}; same id). Nothing else is touched. Admin-only by the rules. */
 async function adminDeleteAttempt(a){
@@ -2456,7 +2592,15 @@ async function publishNormalizedTest(o){
     docData.liveStartAt = firebase.firestore.Timestamp.fromMillis(live.start);
     docData.liveEndAt = firebase.firestore.Timestamp.fromMillis(live.end);
   }
-  await db.collection(COL.tests).add(docData);
+  const ref = db.collection(COL.tests).doc(), wb = db.batch();
+  docData.answersReleased = false;
+  docData.secure = testKind(docData) !== 'practice';
+  if(docData.secure){
+    const sp = tmsSplitKey(docData.questions); docData.questions = sp.pub;
+    wb.set(ref.collection('private').doc('key'), { items: sp.items });
+  }
+  wb.set(ref, docData);
+  await wb.commit();
   toast('Test published');
   return true;
 }
@@ -2514,7 +2658,16 @@ async function updateNormalizedTest(testId, o){
   };
   docData.liveStartAt = (live && live.start != null) ? firebase.firestore.Timestamp.fromMillis(live.start) : firebase.firestore.FieldValue.delete();
   docData.liveEndAt   = (live && live.end   != null) ? firebase.firestore.Timestamp.fromMillis(live.end)   : firebase.firestore.FieldValue.delete();
-  await db.collection(COL.tests).doc(testId).update(docData);
+  const ref = db.collection(COL.tests).doc(testId), wb = db.batch();
+  docData.answersReleased = false;
+  docData.secure = testKind(docData) !== 'practice';
+  if(docData.secure){
+    const sp = tmsSplitKey(docData.questions); docData.questions = sp.pub;
+    wb.set(tmsKeyRef(testId), { items: sp.items });
+  } else wb.delete(tmsKeyRef(testId));
+  docData.htmlContent = firebase.firestore.FieldValue.delete();
+  wb.update(ref, docData);
+  await wb.commit();
   toast('Test updated');
   return true;
 }
@@ -2759,6 +2912,8 @@ function tmsJournalChanges(diff, extraCat2){
   return { category1: diff.cat1.map(slim), category2: diff.cat2.concat(extraCat2 || []).map(slim) };
 }
 const tmsFV = () => firebase.firestore.FieldValue;
+// Students read these lines, so before release they must not say which option was right.
+function tmsHideKeyLines(items){ items.forEach(it=>{ if(it.lines && it.lines.length) it.lines = ['Some questions were re-checked by your teacher.']; }); }
 function tmsAttemptFields(item, cid){
   const f = { score:item.to.score, correct:item.to.correct, wrong:item.to.wrong, skipped:item.to.skipped, total:item.to.total, questionCount:item.to.questionCount,
               correctedAt: tmsFV().serverTimestamp(), correctionIds: tmsFV().arrayUnion(cid) };
@@ -2809,6 +2964,10 @@ async function applyCorrection(t, ctx, onProgress){
       questionCount:nf.questionCount, totalMarks:nf.totalMarks, questions:nf.questions, updatedAt: tmsFV().serverTimestamp()
     };
     const b = db.batch();   // 3) new definition + journal together
+    if(fresh.data().secure){
+      const sp = tmsSplitKey(nf.questions); upd.questions = sp.pub; b.set(tmsKeyRef(t.id), { items: sp.items });
+      if(!fresh.data().answersReleased) tmsHideKeyLines(ctx.items);
+    }
     b.update(tRef, upd);
     b.set(cRef, Object.assign({}, ctx.journal, { status:'applying', createdAt: tmsFV().serverTimestamp(), chunkAttempts:CORR_CHUNK_ATTEMPTS }));
     await b.commit();
@@ -2826,7 +2985,7 @@ async function resumeCorrection(testId, onProgress){
   const tRef = db.collection(COL.tests).doc(testId);
   const snap = await tRef.get();
   if(!snap.exists) return { ok:false, reason:'missing' };
-  const t = { id:snap.id, ...snap.data() }, cid = t.correctionPending;
+  const t = await tmsWithKey({ id:snap.id, ...snap.data() }), cid = t.correctionPending;
   if(!cid) return { ok:true, nothing:true };
   const cRef = db.collection(COL.testCorrections).doc(cid), jSnap = await cRef.get();
   if(!jSnap.exists){ await tRef.update({ correctionPending: tmsFV().delete() }); return { ok:true, cleared:true };}   // stopped before anything was written
@@ -2849,6 +3008,7 @@ async function resumeCorrection(testId, onProgress){
     plan = { items };
   }
   // an attempt with no result row cannot be updated by the admin (rules) — it was a blocker at the start, so it cannot be new here
+  if(t.secure && !t.answersReleased) tmsHideKeyLines(items);
   const eSnap = await cRef.collection('entries').get(); let seq = 1; eSnap.forEach(d => { const n = Number(d.data().seq) || 0; if(n >= seq) seq = n + 1; });
   await tmsRunChunks(cRef, cid, plan.items, seq, onProgress);
   const fin = db.batch();
@@ -2887,15 +3047,22 @@ async function saveCategory1(t, draft){
   await db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     if(!snap.exists) throw new Error('This test no longer exists.');
-    const cur = snap.data();
+    let cur = snap.data();
+    if(cur.secure){
+      const ks = await tx.get(tmsKeyRef(t.id));
+      if(!ks.exists) throw new Error('The answer key is missing');
+      cur = Object.assign({}, cur, { questions: tmsMergeKey(cur.questions || [], ks.data().items || {}) });
+    }
     if(cur.correctionPending) throw new Error('A correction is running on this test. Try again when it has finished.');
     const byId = {}; (draft.questions || []).forEach(q => { if(q && q.id) byId[q.id] = q; });
     const qs = (cur.questions || []).map((q, i) => {
       const d = byId[qidOf(q, i)]; if(!d) return q;
       return Object.assign({}, q, { text:d.text || '', imageUrl:d.imageUrl || '', explainText:d.explainText || '', explainImageUrl:d.explainImageUrl || '' });
     });
+    let stored = qs;
+    if(cur.secure){ const sp = tmsSplitKey(qs); stored = sp.pub; tx.set(tmsKeyRef(t.id), { items: sp.items }); }
     tx.update(ref, { title:draft.title, subject:draft.subject, answerButtonLayout:draft.answerButtonLayout, allowPdf:draft.allowPdf === true,
-                     questions:qs, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+                     questions:stored, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
   });
 }
 
@@ -3579,7 +3746,7 @@ function drawNoteForm(container){
       console.error(e);
       // the file reached Drive but no note was saved; delnote keeps it if any note does use it
       if(uploadedId) await asgCall({ action:'delnote', id:uploadedId }).catch(x=> console.error(x));
-      toast('Could not save — check your connection.');
+      toast(e.script ? 'Could not save: ' + e.message : 'Could not save — check your connection.');
     }
     btn.disabled = false; btn.textContent = 'Save note';
   });
@@ -4323,6 +4490,7 @@ function renderAsgCreate(container, opts){
     const write = +v('aWrite'), upload = +v('aUpload'), marks = +v('aMarks');
     if(!v('aTitle') || (!v('aPaper') && !$('#aFiles', root).files.length && !old) || !(marks>0) || !(write>=0) || !(upload>=0)) return toast('Fill all the fields');
     save.disabled = true;
+    let saved = '';   // set once the details are stored, so a later failure is not reported as "nothing saved"
     try{
       if(edit){
         const started = !(await db.collection('submissions').where('assignmentId','==',old.id).limit(1).get()).empty;
@@ -4335,11 +4503,17 @@ function renderAsgCreate(container, opts){
         batch.set(ref.collection('paper').doc('main'), { text:v('aPaper') }, { merge:true });
         batch.set(ref.collection('private').doc('key'), { text:v('aScheme') }, { merge:true });
         await batch.commit();
+        opts.saved = true;
         if(input.files.length){
+          saved = 'the question files were not replaced';
           const out = await asgCall({ action:'putpaper', assignmentId:old.id, files: await asgEncode(input) });
           if(!out.saved) await ref.collection('paper').doc('main').update({ files:out.files });
+          input.value = '';
         }
-        if(keyInput.files.length) await asgCall({ action:'putkey', assignmentId:old.id, files: await asgEncode(keyInput) });
+        if(keyInput.files.length){
+          saved = 'the model answer files were not replaced';
+          await asgCall({ action:'putkey', assignmentId:old.id, files: await asgEncode(keyInput) });
+        }
         toast('Changes saved'); return opts.done();
       }
       // a copy re-uploads the question files, so deleting the original never breaks it
@@ -4358,17 +4532,25 @@ function renderAsgCreate(container, opts){
           const out = await asgCall({ action:'putpaper', assignmentId:ref.id, files: copied || await asgEncode(input) });
           if(!out.saved) await ref.collection('paper').doc('main').update({ files:out.files });
           input.value = '';
-        }catch(e){ await asgCall({ action:'delete', keys:['Q_' + ref.id] }).catch(x=> console.error(x)); await ref.collection('paper').doc('main').delete(); await ref.delete(); throw e; }
+        }catch(e){
+          console.error(e);
+          try{
+            await asgCall({ action:'delete', keys:['Q_' + ref.id] }).catch(x=> console.error(x));
+            await ref.collection('paper').doc('main').delete(); await ref.collection('private').doc('key').delete(); await ref.delete();
+          }catch(x){ console.error(x); throw asgError('An incomplete, inactive copy is left in Published. Delete it there', false); }
+          throw e;
+        }
       }
       const keyInput = $('#aKey', root);
+      let noKey = '';
       if(keyInput.files.length){
         try{ await asgCall({ action:'putkey', assignmentId:ref.id, files: await asgEncode(keyInput) }); keyInput.value = ''; }
-        catch(e){ console.error(e); toast('Model answers not uploaded'); }
+        catch(e){ console.error(e); noKey = '. Model answers were NOT uploaded: add them with Edit'; keyInput.value = ''; }
       }
       $('#aTitle', root).value = $('#aPaper', root).value = '';
-      toast('Saved. Activate it');
+      toast('Saved. Activate it' + noKey);
       if(opts) return opts.done();
-    }catch(e){ console.error(e); toast('Couldn’t save: ' + e.message); }
+    }catch(e){ console.error(e); toast(saved ? `Details saved, but ${saved}: ${e.message}` : 'Couldn’t save: ' + e.message); }
     save.disabled = false;
   });
 }
@@ -4380,7 +4562,7 @@ function renderAdminAssignments(container){
   const show = t=>{
     $all('[data-t]', root).forEach(b=> b.classList.toggle('active', b.dataset.t === t));
     body.innerHTML = '';
-    if(t === 'create') renderAsgCreate(body); else renderAsgList(body, t === 'results');
+    if(t === 'create') renderAsgCreate(body); else { ASG_PG.page = 0; ASG_PG.cursors = []; renderAsgList(body, t === 'results'); }
   };
   $('.tab-filter', root).addEventListener('click', e=>{ const b = e.target.closest('button'); if(b) show(b.dataset.t); });
   show('published');
@@ -4419,29 +4601,35 @@ async function openAsgForm(a, copy, done){
     const p = paper.data() || {};
     const box = el('<div class="overlay open"><div class="sheet asg-sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div><div></div></div></div>');
     document.body.appendChild(box);
-    $('.sheet-close', box).addEventListener('click', ()=> box.remove());
-    renderAsgCreate(box.firstElementChild.lastElementChild, { a:Object.assign({ id:a.id }, fresh.data()), text:p.text, hasFiles:!!(p.files && p.files.length),
-      scheme:(key.data() || {}).text, started:!sub.empty, copy, done:()=>{ box.remove(); done(); } });
+    const opts = { a:Object.assign({ id:a.id }, fresh.data()), text:p.text, hasFiles:!!(p.files && p.files.length),
+      scheme:(key.data() || {}).text, started:!sub.empty, copy, done:()=>{ box.remove(); done(); } };
+    $('.sheet-close', box).addEventListener('click', ()=>{ box.remove(); if(opts.saved) done(); });
+    renderAsgCreate(box.firstElementChild.lastElementChild, opts);
   }catch(e){ console.error(e); toast('Couldn’t open it'); }
 }
 
+const ASG_PG = { page:0, cursors:[] };
 async function renderAsgList(body, results){
   body.innerHTML = '<div class="spinner"></div>';
   const col = db.collection('assignments'), subsCol = db.collection('submissions');
-  let asg, batches = {}, subs = [], names = {};
+  let asg, pageDocs, batches = {}, subs = [], names = {}, full = results, loading = false, fpage = 0;
   try{
-    const [a, b, s, st] = await Promise.all([col.orderBy('createdAt','desc').get(), db.collection('batches').get(), subsCol.get(),
+    let q = col.orderBy('createdAt','desc');
+    if(!results){ if(ASG_PG.page) q = q.startAfter(ASG_PG.cursors[ASG_PG.page]); q = q.limit(PAGE_SIZE + 1); }
+    const [a, b, s, st] = await Promise.all([q.get(), db.collection('batches').get(), results ? subsCol.get() : null,
       results ? db.collection('students').get() : null]);
-    asg = a.docs.map(d=> Object.assign({ id:d.id }, d.data()));
+    if(!results && !a.docs.length && ASG_PG.page){ ASG_PG.page--; return renderAsgList(body, results); }
+    pageDocs = a.docs;
+    asg = (results ? a.docs : a.docs.slice(0, PAGE_SIZE)).map(d=> Object.assign({ id:d.id }, d.data()));
     b.forEach(d=> batches[d.id] = d.data().name); batches[GENERAL_BATCH_ID] = 'Free Demo';
-    subs = s.docs.map(d=> Object.assign({ key:d.id }, d.data()));
+    if(s) subs = s.docs.map(d=> Object.assign({ key:d.id }, d.data()));
     if(st) st.forEach(d=> names[d.id] = d.data().fullName);
   }catch(e){ console.error(e); body.innerHTML = '<div class="card">Couldn’t load.</div>'; return; }
   const opts = (all, pairs)=> `<select><option value="">${all}</option>${pairs.map(p=> `<option value="${esc(p[0])}">${esc(p[1])}</option>`).join('')}</select>`;
   const uniq = k=> [...new Set(asg.map(a=> a[k]).filter(Boolean))];
   const ui = el(`<div><input type="search" class="asg-search" placeholder="${results ? 'Search student or title' : 'Search title'}"><div class="asg-filters">
     ${results ? opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All status', [['submitted','To check'],['published','Published']])
-      : opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All types', [['timed','Timed'],['practice','Practice']])}</div>
+      : opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All types', [['timed','Tests'],['practice','Practice']])}</div>
     <div></div></div>`);
   body.innerHTML = ''; body.appendChild(ui);
   const list = ui.lastElementChild, find = $('.asg-search', ui), sels = $all('select', ui);
@@ -4449,10 +4637,14 @@ async function renderAsgList(body, results){
   const reload = ()=> renderAsgList(body, results);
   async function remove(keys, after){
     if(!await confirmDelete()) return;
-    try{ await asgCall({ action:'delete', keys }); await after(); toast('Deleted'); reload(); }
-    catch(e){ console.error(e); toast('Delete failed'); }
+    let binned = false;
+    try{ await asgCall({ action:'delete', keys }); binned = true; await after(); toast('Deleted'); reload(); }
+    catch(e){
+      console.error(e);
+      toast(binned ? 'Files were removed, but not all records. Delete it again to finish' : 'Delete failed: ' + e.message);
+    }
   }
-  const dropSubs = async keys=>{ for(const k of keys) await subsCol.doc(k).delete(); };
+  const dropSubs = async keys=>{ for(const k of keys){ await subsCol.doc(k).collection('private').doc('draft').delete(); await subsCol.doc(k).delete(); } };
   function paint(){
     // subjects offered = those present under the other chosen filters
     const [bSel, sSel, tSel] = sels, pool = results ? subs.map(x=> asg.find(a=> a.id === x.assignmentId)).filter(Boolean) : asg;
@@ -4489,16 +4681,18 @@ async function renderAsgList(body, results){
       });
     } else {
       shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || normalizeSubjectKey(a.subject) === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
-      shown.forEach(a=>{
-        const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span></div>
+      (full ? shown.slice(fpage*PAGE_SIZE, (fpage+1)*PAGE_SIZE) : shown).forEach(a=>{
+        const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span>${a.createdAt ? `<span>${fmtDMY(a.createdAt)}</span>` : ''}${stateDot(!!a.active)}</div>
           <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>
           <button class="btn-sm btn-ghost">View</button><button class="batch-menu-btn" aria-label="More">⋮</button></div></div>`);
         const [act, view, more] = $all('button', card);
         const flip = f=> col.doc(a.id).update({ [f]: !a[f] }).then(reload).catch(()=> toast('Couldn’t update'));
         act.addEventListener('click', ()=> flip('active'));
         view.addEventListener('click', ()=> viewAssignment(a, batches[a.batchId] || ''));
-        const del = ()=>{
-          const keys = subs.map(x=> x.key).filter(k=> k.endsWith('_' + a.id));
+        const del = async ()=>{
+          let keys;   // read now: a student may have started since the list was loaded
+          try{ keys = (await subsCol.where('assignmentId','==',a.id).get()).docs.map(d=> d.id); }
+          catch(e){ console.error(e); return toast('Delete failed. Check your connection'); }
           remove([...keys, 'Q_' + a.id, 'K_' + a.id], async ()=>{ await dropSubs(keys); await col.doc(a.id).collection('paper').doc('main').delete(); await col.doc(a.id).collection('private').doc('key').delete(); await col.doc(a.id).delete(); });
         };
         more.addEventListener('click', ()=> openActionMenu(a.title, [
@@ -4511,8 +4705,34 @@ async function renderAsgList(body, results){
       });
     }
     if(!shown.length) list.innerHTML = '<div class="card">Nothing here yet.</div>';
+    if(!results) list.appendChild(pagerEl(full ? fpage : ASG_PG.page,
+      full ? shown.slice(fpage*PAGE_SIZE, (fpage+1)*PAGE_SIZE).length : shown.length,
+      full ? shown.length > (fpage+1)*PAGE_SIZE : pageDocs.length > PAGE_SIZE, step=>{
+        if(full){ fpage += step; return paint(); }
+        if(step > 0) ASG_PG.cursors[ASG_PG.page+1] = pageDocs[PAGE_SIZE-1];
+        ASG_PG.page += step; reload();
+      }));
   }
-  find.addEventListener('input', paint); sels.forEach(x=> x.addEventListener('change', paint)); paint();
+  const changed = ()=>{ fpage = 0; if(full) paint(); else loadAll(); };
+  find.addEventListener('input', changed); sels.forEach(x=> x.addEventListener('change', changed));
+  // the full list is read once, only when search or filters are used
+  async function loadAll(){
+    if(loading) return;
+    loading = true; more.hidden = true; list.innerHTML = '<div class="spinner"></div>';
+    try{ asg = (await col.orderBy('createdAt','desc').get()).docs.map(d=> Object.assign({ id:d.id }, d.data())); }
+    catch(e){ console.error(e); loading = false; more.hidden = false; toast('Couldn’t load. Try again'); return; }
+    full = true;
+    [uniq('batchId').map(x=>[x, batches[x] || x]), uniq('subject').map(x=>[x,x])].forEach((pairs, n)=>{
+      sels[n].insertAdjacentHTML('beforeend', pairs.map(p=> `<option value="${esc(p[0])}">${esc(p[1])}</option>`).join(''));
+    });
+    sels[0].parentNode.hidden = false; paint();
+  }
+  const more = el('<button class="btn-sm btn-ghost" type="button">Filters</button>');
+  if(!results){
+    sels.slice(0,2).forEach(x=> x.length = 1);
+    sels[0].parentNode.hidden = true; find.after(more); more.onclick = loadAll;
+  }
+  paint();
 }
 
 /* "Choose file" under an image link box: uploads to the Images folder and fills the box. */
@@ -4535,7 +4755,7 @@ document.addEventListener('change', async e => {
     target.value = resolveImageUrl('https://drive.google.com/file/d/' + out.id + '/view');
     target.dispatchEvent(new Event('input', { bubbles:true }));
     toast('Image added');
-  }catch(err){ console.error(err); toast('Upload failed'); }
+  }catch(err){ console.error(err); toast('Upload failed: ' + err.message); }
   finally{ pick.value = ''; done(); }
 });
 
@@ -4549,7 +4769,7 @@ function pushNotify(target, title, body, open, tag){
       if(off) parts.push(`${off} not set up`);
       toast(parts.join(' · '));
     })
-    .catch(e=>{ console.error(e); toast('Saved, but not notified'); });
+    .catch(e=>{ console.error(e); toast(e.unknown ? 'Saved. Could not confirm the notification was sent' : 'Saved, but not notified'); });
 }
 
 /* Who tapped "Got it" on an announcement. Read once per tap; no listener. */
