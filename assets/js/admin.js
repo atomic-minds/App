@@ -1834,9 +1834,6 @@ function drawResultsSection(container, getTests){
 
   const pickerBox = el(`<div id="rsPicker"></div>`);
   container.appendChild(pickerBox);
-  const pane = el(`<div id="rsPane" style="margin-top:6px"></div>`);
-  container.appendChild(pane);
-
   let selectedTestId = null;
 
   function populateSelects(tests){
@@ -1895,12 +1892,20 @@ function drawResultsSection(container, getTests){
     refresh();
   }
 
+  /* Dedicated results screen. It is a body-level .overlay, so the app's Back handler (TMS_NAV) closes it through [data-close]. */
   async function selectTest(t){
-    pane.innerHTML = '';
-    try{ Object.assign(t, await tmsWithKey(t)); }catch(e){ console.error(e); toast('Could not load the answer key'); return; }
+    if(document.querySelector('.rs-screen')) return;
     const batchLbl = t.batchId === GENERAL_BATCH_ID ? 'Free Demo' : (t.batchName || t.batch || '');
-    pane.appendChild(el(`<div class="card-title" style="margin-top:8px">${icon('file',15,'ic-k')}${esc(t.title)}</div>`));
-    if(batchLbl) pane.appendChild(el(`<div class="item-meta" style="margin:-6px 0 10px">${esc(batchLbl)}</div>`));
+    const screen = el(`<div class="overlay open rs-screen"><div class="rs-page">
+      <header class="rs-head"><button class="btn-sm btn-ghost" type="button" data-close>← Tests</button>
+        <div class="rs-title">${esc(t.title)}</div><div class="item-meta">${esc([t.subject, batchLbl].filter(Boolean).join(' · '))}</div></header>
+      <div class="rs-body"><div class="spinner"></div></div></div></div>`);
+    $('[data-close]', screen).addEventListener('click', ()=>{ screen.remove(); selectedTestId = null; refresh(); });
+    document.body.appendChild(screen);
+    const pane = $('.rs-body', screen);
+    try{ Object.assign(t, await tmsWithKey(t)); }
+    catch(e){ console.error(e); pane.innerHTML = '<div class="empty-state">Could not load the answer key.</div>'; return; }
+    pane.innerHTML = '';
 
     const subTabs = el(`<div class="tab-filter">
       <button data-s="students">${icon('users',15,'ic-k')}Student Results</button>
@@ -1943,7 +1948,7 @@ function drawResultsSection(container, getTests){
     async function drawAnalytics(){
       subBody.innerHTML = '<div class="spinner"></div>';
       try{ await ensureGroups(); } catch(e){ return; }
-      renderTestAnalytics(subBody, t, groups);
+      if(sub === 'analytics') renderTestAnalytics(subBody, t, groups);
     }
 
     function draw(){ if(sub === 'analytics') drawAnalytics(); else drawStudents(); }
@@ -2203,6 +2208,16 @@ function renderTestAnalytics(box, t, groups){
   html += stat('Avg. active time', a.avgTotalTime != null ? fmtDurA(a.avgTotalTime) : 'No timing data');
   html += '</div>';
 
+  // Score spread: each student's best submitted %, from the data already loaded.
+  const bands = [0,0,0,0,0];
+  groups.forEach(g => {
+    const p = g.attempts.filter(x => x.status === 'completed').concat(g.legacy).filter(r => Number(r.total) > 0).map(r => Number(r.score) / Number(r.total) * 100);
+    if(p.length) bands[Math.max(0, Math.min(4, Math.floor(Math.max(...p) / 20)))]++;
+  });
+  const top = Math.max(...bands);
+  if(top) html += '<div class="card-title" style="margin-top:14px;font-size:13px">Students by best score</div><div class="rs-dist">' +
+    bands.map((n,i) => `<div><b>${n}</b><i style="height:${n / top * 48}px"></i><span>${i*20}–${i*20+20}%</span></div>`).join('') + '</div>';
+
   if(!a.submitted){
     box.innerHTML = html + '<div class="empty-state" style="margin-top:14px">No submitted attempts yet for this test.</div>';
     return;
@@ -2220,7 +2235,7 @@ function renderTestAnalytics(box, t, groups){
     toughest.forEach(q => { html += `<div class="item-meta">Q${q.index+1} — ${q.pct}% correct (${q.sampleSize} answered)</div>`; });
   }
 
-  html += '<div class="card-title" style="margin-top:16px;font-size:13px">Question-wise breakdown</div>';
+  html += `<details class="rs-more"><summary>Question-wise breakdown (${a.questions.length})</summary>`;
   a.questions.forEach(q => {
     const low = q.pct != null && q.pct < 50;
     html += `<div class="q-stat-card">
@@ -2234,7 +2249,7 @@ function renderTestAnalytics(box, t, groups){
     </div>`;
   });
 
-  box.innerHTML = html;
+  box.innerHTML = html + '</details>';
 }
 
 
@@ -4622,29 +4637,37 @@ const ASG_PG = { page:0, cursors:[] };
 async function renderAsgList(body, results){
   body.innerHTML = '<div class="spinner"></div>';
   const col = db.collection('assignments'), subsCol = db.collection('submissions');
-  let asg, pageDocs, batches = {}, subs = [], names = {}, full = results, loading = false, fpage = 0;
+  let asg, pageDocs, batches = {}, subs = [], names = {}, people = [], screen = null, drawScreen = null, joined = [], full = results, loading = false, fpage = 0;
   try{
     let q = col.orderBy('createdAt','desc');
     if(!results){ if(ASG_PG.page) q = q.startAfter(ASG_PG.cursors[ASG_PG.page]); q = q.limit(PAGE_SIZE + 1); }
-    const [a, b, s, st] = await Promise.all([q.get(), db.collection('batches').get(), results ? subsCol.get() : null,
-      results ? db.collection('students').get() : null]);
+    const [a, b, s, st, en] = await Promise.all([q.get(), db.collection('batches').get(), results ? subsCol.get() : null,
+      results ? db.collection('students').get() : null,
+      results ? db.collection(COL.enrollments).where('status','==','active').get() : null]);
+    if(en) joined = en.docs.map(d=> d.data()).filter(e=> !e.expiresAt || tsToMs(e.expiresAt) > Date.now());
     if(!results && !a.docs.length && ASG_PG.page){ ASG_PG.page--; return renderAsgList(body, results); }
     pageDocs = a.docs;
     asg = (results ? a.docs : a.docs.slice(0, PAGE_SIZE)).map(d=> Object.assign({ id:d.id }, d.data()));
     b.forEach(d=> batches[d.id] = d.data().name); batches[GENERAL_BATCH_ID] = 'Free Demo';
     if(s) subs = s.docs.map(d=> Object.assign({ key:d.id }, d.data()));
-    if(st) st.forEach(d=> names[d.id] = d.data().fullName);
+    if(st) st.forEach(d=>{ const p = d.data(); names[d.id] = p.fullName; people.push(Object.assign({ id:d.id }, p)); });
   }catch(e){ console.error(e); body.innerHTML = '<div class="card">Couldn’t load.</div>'; return; }
   const opts = (all, pairs)=> `<select><option value="">${all}</option>${pairs.map(p=> `<option value="${esc(p[0])}">${esc(p[1])}</option>`).join('')}</select>`;
   const uniq = k=> [...new Set(asg.map(a=> a[k]).filter(Boolean))];
-  const ui = el(`<div><input type="search" class="asg-search" placeholder="${results ? 'Search student or title' : 'Search title'}"><div class="asg-filters">
-    ${results ? opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All status', [['submitted','To check'],['published','Published']])
+  const ui = el(`<div><input type="search" class="asg-search" placeholder="${results ? 'Search assignment' : 'Search title'}"><div class="asg-filters">
+    ${results ? opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All status', [['submitted','Needs checking']])
       : opts('All batches', uniq('batchId').map(x=>[x, batches[x] || x])) + opts('All subjects', uniq('subject').map(x=>[x,x])) + opts('All types', [['timed','Tests'],['practice','Practice']])}</div>
     <div></div></div>`);
   body.innerHTML = ''; body.appendChild(ui);
   const list = ui.lastElementChild, find = $('.asg-search', ui), sels = $all('select', ui);
   let shown = [];
-  const reload = ()=> renderAsgList(body, results);
+  // Results stays on the same screen after a change: only the submissions are read again.
+  const reload = async ()=>{
+    if(!results) return renderAsgList(body, results);
+    try{ subs = (await subsCol.get()).docs.map(d=> Object.assign({ key:d.id }, d.data())); }
+    catch(e){ console.error(e); return toast('Couldn’t refresh'); }
+    paint(); if(screen && screen.isConnected) drawScreen();
+  };
   async function remove(keys, after){
     if(!await confirmDelete()) return;
     let binned = false;
@@ -4655,22 +4678,13 @@ async function renderAsgList(body, results){
     }
   }
   const dropSubs = async keys=>{ for(const k of keys){ await subsCol.doc(k).collection('private').doc('draft').delete(); await subsCol.doc(k).delete(); } };
-  function paint(){
-    // subjects offered = those present under the other chosen filters
-    const [bSel, sSel, tSel] = sels, pool = results ? subs.map(x=> asg.find(a=> a.id === x.assignmentId)).filter(Boolean) : asg;
-    const found = uniqueSubjects(pool.filter(a=> (!bSel.value || a.batchId === bSel.value) && (results || !tSel.value || a.mode === tSel.value))), was = sSel.value;
-    sSel.innerHTML = '<option value="">All subjects</option>' + found.map(x=> `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join('');
-    sSel.value = found.some(x=> x.key === was) ? was : '';
-    const q = find.value.trim().toLowerCase(), v = sels.map(x=> x.value);
-    list.innerHTML = '';
-    if(results){
-      shown = subs.map(x=> ({ x, a: asg.find(a=> a.id === x.assignmentId), n: names[x.studentId] || 'Student' }))
-        .filter(r=> r.a && (!v[0] || r.a.batchId === v[0]) && (!v[1] || normalizeSubjectKey(r.a.subject) === v[1]) && (!v[2] || r.x.status === v[2]) && (r.n + ' ' + r.a.title).toLowerCase().includes(q));
-      shown.forEach(r=>{
-        const card = el(`<div class="card asg-card"><div class="asg-main"><div class="asg-title">${esc(r.n)}</div><div class="asg-meta"><span>${esc(r.a.title)}</span>
-          <span class="badge ${r.x.status==='published'?'badge-free':'badge-paid'}">${r.x.status==='published' ? r.x.marks + '/' + r.a.totalMarks : r.x.status==='writing' ? 'Not submitted' : r.x.sirLines && !r.x.linesDone ? 'Lines needed' : 'To check'}</span>${r.x.reopened && r.x.status !== 'writing' ? '<span class="badge badge-paid">Late</span>' : ''}</div></div>
-          <button class="btn-sm btn-ghost">Open</button><button class="btn-sm btn-danger" aria-label="Delete">${icon('trash',16)}</button></div>`);
-        const [open, del] = $all('button', card);
+  const kind = x=> x.status === 'published' ? 'done' : x.status === 'writing' ? 'writing' : x.sirLines && !x.linesDone ? 'lines' : 'check';
+  function studentRow(a, x){
+    const r = { a, x, n: names[x.studentId] || 'Student' };
+    const card = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(r.n)}</div>
+      <div class="asg-counts"><span class="badge ${x.status==='published'?'badge-free':'badge-paid'}">${x.status==='published' ? x.marks + '/' + a.totalMarks : { writing: x.reupload ? (x.reopenedAt ? 'Re-upload started' : 'Re-upload requested') : 'Not submitted', lines:'Lines needed', check:'To check' }[kind(x)]}</span></div></div>
+      <button class="btn-sm btn-ghost asg-go">Open</button><button class="btn-sm btn-danger asg-go" aria-label="Delete">${icon('trash',16)}</button></div>`);
+    const [open, del] = $all('button', card);
         if(r.x.status === 'writing'){
           const ends = asgEnds(r.a, r.x), late = ends && Date.now() > ends.upload;
           const label = e=>{
@@ -4687,12 +4701,93 @@ async function renderAsgList(body, results){
           });
         } else open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
         del.addEventListener('click', ()=> remove([r.x.key], ()=> dropSubs([r.x.key])));
+    const extra = (label, run)=>{ const b = el(`<button class="btn-sm btn-ghost asg-go" type="button">${label}</button>`); b.addEventListener('click', run); del.before(b); };
+    if(x.status === 'submitted') extra('Re-upload', ()=> askReupload(a, x));
+    if(x.status === 'writing') extra('Remind', ()=> remind(a, x.studentId));
+    if(x.status === 'writing' && x.reupload && !x.reopenedAt) open.hidden = true;
+    return card;
+  }
+  /* One assignment's submissions, full screen. Back closes it through [data-close]. */
+  const remind = (a, id)=> pushNotify({ studentId:id }, 'Reminder', 'Please submit your answers: ' + a.title);
+  function askReupload(a, x){
+    const why = { blur:'pages are blurry', page:'a page is missing', file:'wrong file' };
+    openActionMenu('Ask to re-upload', Object.keys(why).map(k=> ({ key:k, label:why[k] })), async k=>{
+      const F = firebase.firestore.FieldValue, ref = subsCol.doc(x.key);
+      try{
+        await ref.collection('private').doc('draft').delete();
+        await ref.update({ status:'writing', reupload:why[k], reopened:true, reopenedAt:F.delete(), lines:F.delete(), linesDone:F.delete(), sirLines:F.delete(), stage:F.delete() });
+      }catch(e){ console.error(e); return toast('Couldn’t send the request'); }
+      pushNotify({ studentId:x.studentId }, 'Please re-upload', a.title + ': ' + why[k]);
+      reload();
+    });
+  }
+  function openResults(a){
+    screen = el(`<div class="overlay open rs-screen"><div class="rs-page">
+      <header class="rs-head"><button class="btn-sm btn-ghost" type="button" data-close>← Results</button>
+        <div class="rs-title">${esc(a.title)}</div><div class="item-meta">${[a.subject, batches[a.batchId]].filter(Boolean).map(esc).join(' · ')}</div></header>
+      <div class="asg-chips"></div><input type="search" class="asg-search" placeholder="Search student"><div></div></div></div>`);
+    const chips = $('.asg-chips', screen), find2 = $('input', screen), box = chips.parentNode.lastElementChild, mine = screen;
+    let pick = 'all';
+    drawScreen = ()=>{
+      const all = subs.filter(x=> x.assignmentId === a.id), q = find2.value.trim().toLowerCase();
+      const missing = people.filter(p=> a.batchId !== GENERAL_BATCH_ID && joined.some(e=> e.studentId === p.id && e.batchId === a.batchId) && !all.some(x=> x.studentId === p.id));
+      const sets = { all:['All', all], check:['To check', all.filter(x=> kind(x) === 'check')], lines:['Lines', all.filter(x=> kind(x) === 'lines')],
+        done:['Published', all.filter(x=> kind(x) === 'done')], writing:['Not submitted', all.filter(x=> kind(x) === 'writing')], missing:['Not started', missing] };
+      chips.innerHTML = Object.keys(sets).map(k=> `<button type="button" data-k="${k}" class="btn-sm btn-ghost${k === pick ? ' on' : ''}">${sets[k][0]} ${sets[k][1].length}</button>`).join('');
+      box.innerHTML = '';
+      const next = sets.check[1][0];
+      if(next){
+        const go = el('<button class="btn btn-primary" type="button" style="margin-bottom:10px">Check next copy</button>');
+        go.addEventListener('click', ()=> openCopy(a, next, next.key, names[next.studentId] || 'Student', reload));
+        box.appendChild(go);
+      }
+      const found = sets[pick][1].filter(x=> (names[pick === 'missing' ? x.id : x.studentId] || 'Student').toLowerCase().includes(q));
+      if(pick === 'missing' && found.length){
+        const every = el('<button class="btn btn-ghost" type="button" style="margin-bottom:8px">Remind all shown</button>');
+        every.addEventListener('click', ()=>{ every.disabled = true; found.forEach(p=> remind(a, p.id)); });
+        box.appendChild(every);
+      }
+      found.forEach(x=>{
+        if(pick !== 'missing') return box.appendChild(studentRow(a, x));
+        const row = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(x.fullName || 'Student')}</div></div><button class="btn-sm btn-ghost asg-go" type="button">Remind</button></div>`);
+        $('button', row).addEventListener('click', e=>{ e.target.disabled = true; remind(a, x.id); });
+        box.appendChild(row);
+      });
+      if(!found.length) box.appendChild(el('<div class="empty-state">No students here.</div>'));
+    };
+    chips.addEventListener('click', e=>{ const t = e.target.closest('[data-k]'); if(t){ pick = t.dataset.k; drawScreen(); } });
+    find2.addEventListener('input', ()=> drawScreen());
+    $('[data-close]', screen).addEventListener('click', ()=> mine.remove());
+    document.body.appendChild(screen);
+    drawScreen();
+  }
+  function paint(){
+    // subjects offered = those present under the other chosen filters
+    const [bSel, sSel, tSel] = sels, pool = asg;
+    const found = uniqueSubjects(pool.filter(a=> (!bSel.value || a.batchId === bSel.value) && (results || !tSel.value || a.mode === tSel.value))), was = sSel.value;
+    sSel.innerHTML = '<option value="">All subjects</option>' + found.map(x=> `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join('');
+    sSel.value = found.some(x=> x.key === was) ? was : '';
+    const q = find.value.trim().toLowerCase(), v = sels.map(x=> x.value);
+    list.innerHTML = '';
+    if(results){
+      shown = asg.filter(x=> (!v[0] || x.batchId === v[0]) && (!v[1] || normalizeSubjectKey(x.subject) === v[1]) && x.title.toLowerCase().includes(q)
+        && (!v[2] || subs.some(y=> y.assignmentId === x.id && y.status === 'submitted')));
+      shown.forEach(x=>{
+        const n = { check:0, lines:0, done:0 };
+        subs.filter(y=> y.assignmentId === x.id).forEach(y=>{ const k = kind(y); if(k in n) n[k]++; });
+        const card = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(x.title)}</div>
+          <div class="item-meta">${[x.subject, batches[x.batchId], x.createdAt ? fmtDMY(x.createdAt) : ''].filter(Boolean).map(esc).join(' · ')}</div>
+          <div class="asg-counts">${n.check ? `<b>${n.check} to check</b>` : ''}${n.lines ? `<b>${n.lines} lines needed</b>` : ''}<span>${n.done} published</span></div></div>
+          <button class="btn-sm btn-ghost asg-go" type="button" aria-label="Open submissions">Open ›</button></div>`);
+        $('button', card).addEventListener('click', ()=> openResults(x));
         list.appendChild(card);
       });
     } else {
       shown = asg.filter(a=> (!v[0] || a.batchId === v[0]) && (!v[1] || normalizeSubjectKey(a.subject) === v[1]) && (!v[2] || a.mode === v[2]) && a.title.toLowerCase().includes(q));
       (full ? shown.slice(fpage*PAGE_SIZE, (fpage+1)*PAGE_SIZE) : shown).forEach(a=>{
-        const card = el(`<div class="card"><div class="asg-title">${esc(a.title)}</div><div class="asg-meta"><span>${esc(a.subject)}</span><span>${esc(batches[a.batchId] || '')}</span><span>${a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'}</span><i class="brk"></i>${a.createdAt ? `<span>${fmtDMY(a.createdAt)}</span>` : ''}${stateDot(!!a.active)}</div>
+        const card = el(`<div class="card asg-pub"><div class="asg-title">${esc(a.title)}</div>
+          <div class="item-meta">${[a.subject, batches[a.batchId], a.mode==='timed' ? a.writeMinutes + ' min' : 'Practice'].filter(Boolean).map(esc).join(' · ')}</div>
+          <div class="item-meta">${a.createdAt ? fmtDMY(a.createdAt) + ' ' : ''}${stateDot(!!a.active)}</div>
           <div class="asg-actions"><button class="btn-sm ${a.active?'btn-warning':'btn-success'}">${a.active?'Deactivate':'Activate'}</button>
           <button class="btn-sm btn-ghost">View</button><button class="batch-menu-btn" aria-label="More">⋮</button></div></div>`);
         const [act, view, more] = $all('button', card);
@@ -4737,7 +4832,7 @@ async function renderAsgList(body, results){
     });
     sels[0].parentNode.hidden = false; paint();
   }
-  const more = el('<button class="btn-sm btn-ghost" type="button">Filters</button>');
+  const more = el('<button class="btn-sm btn-ghost" type="button" style="margin-bottom:10px">Filters</button>');
   if(!results){
     sels.slice(0,2).forEach(x=> x.length = 1);
     sels[0].parentNode.hidden = true; find.after(more); more.onclick = loadAll;

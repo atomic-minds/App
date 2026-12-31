@@ -77,6 +77,8 @@ async function asgShowFiles(node, files){
 const ASG_LATE_MIN = 30; // "Allow upload" window; keep the same number in firestore.rules and Code.gs
 const asgClock = ms=> new Date(ms).toLocaleTimeString('en-IN', { hour:'numeric', minute:'2-digit' });
 function asgEnds(a, sub){
+  // re-upload: 30 minutes from the moment the student taps Start; no writing time
+  if(sub && sub.reupload) return sub.reopenedAt ? { write:0, upload: sub.reopenedAt.toMillis() + ASG_LATE_MIN*60000, late:true } : null;
   if(!a.writeMinutes || !sub || !sub.startedAt) return null; // 0 minutes = no timer, for either type
   const t = sub.startedAt.toMillis(), write = t + a.writeMinutes*60000;
   let upload = a.uploadMinutes ? write + a.uploadMinutes*60000 : Infinity, late = false;
@@ -173,6 +175,20 @@ function openAsgStart(a, uid){
 
 async function openAssignment(a, sub, uid){
   const ref = db.collection('submissions').doc(uid + '_' + a.id);
+  if(sub && sub.status === 'writing' && sub.reupload && !sub.reopenedAt){
+    const ask = el(`<div class="overlay open"><div class="sheet"><button class="sheet-close" aria-label="Close">✕</button><div class="asg-title">Re-upload needed</div>
+      <p>Sir asked you to upload again: ${esc(sub.reupload)}. You get ${ASG_LATE_MIN} minutes after you tap Start.</p><button class="btn btn-primary">Start re-upload</button></div></div>`);
+    $('.sheet-close', ask).addEventListener('click', ()=> ask.remove());
+    $('.btn-primary', ask).addEventListener('click', async e=>{
+      e.target.disabled = true;
+      try{
+        await ref.update({ reopenedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        const fresh = (await ref.get({source:'server'})).data();
+        ask.remove(); openAssignment(a, fresh, uid);
+      }catch(err){ console.error(err); e.target.disabled = false; toast('Couldn’t start. Try again'); }
+    });
+    return document.body.appendChild(ask);
+  }
   try{
     if(!sub) await ref.set({ studentId:uid, assignmentId:a.id, batchId:a.batchId, status:'writing',
       startedAt: firebase.firestore.FieldValue.serverTimestamp() });
@@ -679,8 +695,16 @@ function asgPicker(box, pick){
     note.textContent = pdf ? pdf.name : pages.length ? `${pages.length} page(s). Tap to add more` : 'One PDF, or photos (up to 10 MB)';
     host.innerHTML = '';
     pages.forEach((u,i)=>{
-      const t = el(`<figure><img src="${u}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button" class="asg-grip" aria-label="Drag to reorder">⠿</button><button type="button" aria-label="Remove">✕</button></figure>`);
-      const [grip, del] = $all('button', t);
+      const t = el(`<figure><img src="${u}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button" class="asg-grip" aria-label="Drag to reorder">⠿</button><button type="button" aria-label="Rotate">⟳</button><button type="button" aria-label="Remove">✕</button></figure>`);
+      const [grip, turn, del] = $all('button', t);
+      turn.addEventListener('click', async ()=>{
+        const img = new Image(); img.src = u; await img.decode();
+        const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = img.height; c.height = img.width;
+        g.translate(c.width, 0); g.rotate(Math.PI/2); g.drawImage(img, 0, 0);
+        const k = document.createElement('canvas'); k.width = ASG_W; k.height = Math.round(ASG_W*c.height/c.width);
+        k.getContext('2d').drawImage(c, 0, 0, k.width, k.height);
+        pages[pages.indexOf(u)] = k.toDataURL('image/jpeg', 0.85); paint();
+      });
       grip.addEventListener('pointerdown', e=>{
         e.preventDefault(); grip.setPointerCapture(e.pointerId); t.classList.add('dragging');
         // the dragged figure stays put in the DOM (moving it would drop the touch); its neighbours move past it

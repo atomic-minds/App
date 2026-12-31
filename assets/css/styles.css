@@ -856,7 +856,7 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 
 /* Phase 7: one action row everywhere, like Published Assignments; ⋮ pinned right */
 .item-actions>.btn-sm,.card>.asg-actions>button{min-height:34px}
-.item-row .item-actions>.btn-sm,.item-card>.item-actions>.btn-sm{flex:1 1 auto;min-width:0;justify-content:center;white-space:nowrap;padding:6px 8px;font-size:12.5px}
+.item-card>.item-actions>.btn-sm{flex:1 1 auto;min-width:0;justify-content:center;white-space:nowrap;padding:6px 8px;font-size:12.5px}
 .item-actions>.batch-menu-btn,.item-actions .batch-menu-btn{flex:0 0 40px;width:40px;margin-left:auto}
 .card>.asg-actions>.batch-menu-btn{margin-left:auto}
 .state-dot{font-size:12px;white-space:nowrap;color:var(--text-dim)}
@@ -873,7 +873,6 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .badge.tag-on{background:var(--surface-2);border:1px solid var(--accent)}
 .badge.tag-off{background:var(--warning-bg);border:1px solid var(--warning-brd)}
 .btn-warning{background:var(--surface-2);color:var(--accent);border-color:var(--accent)}
-.asg-meta .brk,.card .brk{flex-basis:100%;height:0;margin:0}
 .rr-late{font-size:10.5px;font-weight:600;color:var(--warning);padding:0 0 6px 28px}
 
 /* Announcement banner */
@@ -895,3 +894,27 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 @keyframes annIn{from{opacity:0;transform:translate(-50%,-16px)}to{opacity:1;transform:translate(-50%,0)}}
 @keyframes annOut{to{opacity:0;transform:translate(-50%,-16px)}}
 @media (prefers-reduced-motion:reduce){.ann-banner,.ann-banner.leaving{animation-duration:.01s}}
+/* Published assignment cards: plain text details, same rhythm as test cards */
+.asg-pub>.asg-title{margin-bottom:3px}
+.asg-pub>.item-meta+.item-meta{margin-top:2px}
+.asg-pub>.asg-actions{margin-top:9px}
+
+/* Admin: dedicated test results screen */
+.overlay.rs-screen{display:block;background:var(--bg);overflow-y:auto}
+.rs-page{max-width:640px;margin:0 auto;padding:0 14px calc(24px + env(safe-area-inset-bottom,0px))}
+.rs-head{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(10px + env(safe-area-inset-top,0px)) 0 10px;margin-bottom:12px;border-bottom:1px solid var(--border)}
+.rs-title{font-size:17px;font-weight:700;margin:10px 0 2px;overflow-wrap:anywhere}
+.rs-dist{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;align-items:end;text-align:center;margin:8px 0;padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px}
+.rs-dist b,.rs-dist span{display:block;font-size:11px}.rs-dist span{color:var(--text-dim)}
+.rs-dist i{display:block;background:var(--accent);border-radius:4px 4px 0 0;margin:3px 0}
+.rs-more{margin-top:16px}.rs-more summary{cursor:pointer;font-size:13px;font-weight:700;padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px}
+
+/* Admin: test-wise assignment results */
+.card.asg-res{display:flex;align-items:center;gap:8px;padding:12px;margin-bottom:8px}
+.asg-res-text{flex:1;min-width:0}
+.asg-res .asg-go{width:auto;flex:none;margin:0}
+.asg-counts{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px;font-size:11px;color:var(--text-dim)}
+.asg-counts b{color:var(--warning)}
+.asg-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.asg-chips button{width:auto;margin:0}
+.asg-chips .on{border-color:var(--accent)}
