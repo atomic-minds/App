@@ -618,6 +618,7 @@ function asgShowReport(box, a){
   out.appendChild(use);
 }
 
+const AI_RUNNING = new Set();   // survives closing and reopening the copy
 // AI suggestion for the teacher only: nothing is saved until Publish, and then only what the teacher leaves in the fields
 function asgAiPanel(box, a, key){
   const doc = db.collection('assignments').doc(a.id).collection('private').doc('key');
@@ -633,6 +634,8 @@ function asgAiPanel(box, a, key){
   });
   const loaded = doc.get().then(d=>{ saved = d.exists ? d.data().text : ''; scheme.value = saved; }).catch(e=> console.error(e));
   btn.addEventListener('click', async ()=>{
+    if(AI_RUNNING.has(key)){ toast('This copy is still being checked'); return; }
+    AI_RUNNING.add(key);
     btn.disabled = true; btn.innerHTML = '<span class="spinner sm"></span>Checking…'; out.innerHTML = '';
     try{
       await loaded;
@@ -649,6 +652,7 @@ function asgAiPanel(box, a, key){
       if(use && !$('.asg-mark', box).value) use.click();
       out.insertAdjacentHTML('afterbegin', (r.hasScheme ? '' : '<div class="asg-err">No marking scheme: check these marks extra carefully.</div>') + `<p>${placed} marks placed on the pages. Check each one.</p>`);
     }catch(e){ console.error(e); out.innerHTML = `<div class="asg-err">AI check failed: ${esc(e.message)}</div>`; }
+    AI_RUNNING.delete(key);
     btn.disabled = false; btn.textContent = 'AI check';
   });
 }

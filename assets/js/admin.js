@@ -3778,7 +3778,7 @@ function renderAdminAnnouncements(container){
   loadActiveBatchesInto($('#annBatch', container));
 
   let editingId = null, editingActive = true;
-  let editingOrig = '';
+  let editingOrig = '', editingRev = 0;
   tabs.addEventListener('click', e=>{ const b=e.target.closest('button'); if(b) showTab(b.dataset.s); });
   $('#cancelEditAnn', container).addEventListener('click', ()=> showTab('published'));
   function resetAnnForm(){
@@ -3803,12 +3803,18 @@ function renderAdminAnnouncements(container){
     const btn = $('#saveAnnouncement',container); btn.disabled = true;
     try{
       if(editingId){
-        await db.collection(COL.announcements).doc(editingId).update({
-          title, message, batchId, batchName,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-        toast('Announcement updated');
-        if(editingActive && editingOrig !== JSON.stringify([title, message, batchId])) pushNotify({ batchId }, 'Announcement updated', title, 'announcements', 'ann-' + editingId);
+        const [oldTitle, oldMessage, oldBatch] = editingOrig;
+        const changed = title !== oldTitle.trim() || message !== oldMessage.trim();
+        if(!changed && batchId === oldBatch){ toast('No changes'); }
+        else {
+          // rev rises only when the words change; students' "Got it" is stored per revision, so this re-opens it
+          const data = { title, message, batchId, batchName, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+          if(changed) data.rev = editingRev + 1;
+          await db.collection(COL.announcements).doc(editingId).update(data);
+          toast('Announcement updated');
+          if(editingActive && changed) pushNotify({ batchId }, 'Announcement updated', title, 'announcements', 'ann-' + editingId);
+          else if(editingActive && oldBatch !== GENERAL_BATCH_ID) pushNotify({ batchId }, 'New announcement', title, 'announcements', 'ann-' + editingId);
+        }
       } else {
         const added = await db.collection(COL.announcements).add({
           title, message, batchId, batchName, active: true,
@@ -3865,7 +3871,7 @@ function renderAdminAnnouncements(container){
           await toggleSeen(card, a);
         } else if(b.dataset.act==='edit'){
           editingId = a.id; editingActive = a.active !== false;
-          editingOrig = JSON.stringify([a.title||'', a.message||'', a.batchId||'']);
+          editingOrig = [a.title||'', a.message||'', a.batchId||'']; editingRev = a.rev || 0;
           showTab('create');
           $('#annFormTitle', container).textContent = 'Edit announcement';
           $('#annTitle', container).value = a.title||'';
@@ -4775,7 +4781,7 @@ async function toggleSeen(card, a){
     const yes = [], no = [];
     (await q.get()).forEach(d=>{
       const s = d.data();
-      if(s.active !== false) ((s.readAnnouncementIds || []).includes(a.id) ? yes : no).push(s.fullName || s.email || 'Student');
+      if(s.active !== false) ((s.readAnnouncementIds || []).includes(annKey(a)) ? yes : no).push(s.fullName || s.email || 'Student');
     });
     const names = list => list.sort().map(esc).join(', ') || 'None';
     box.innerHTML = `<b>Seen ${yes.length} of ${yes.length + no.length}</b><div>${names(yes)}</div><b>Not yet</b><div>${names(no)}</div>`;

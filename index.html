@@ -1210,12 +1210,12 @@ function showAnnouncementNotification(a){
   const raw = String(a.message || a.title || '').replace(/\s+/g,' ').trim();
   const clipped = raw.length > 110 ? (raw.slice(0,107) + '\u2026') : raw;
   const title = 'Atomic Minds';
-  const body = 'New announcement' + (clipped ? (': ' + clipped) : '');
+  const body = (a.rev ? 'Announcement updated' : 'New announcement') + (clipped ? (': ' + clipped) : '');
   navigator.serviceWorker.ready
-    .then(async registration => (await registration.getNotifications({ tag: 'ann-' + a.id })).length || registration.showNotification(title, {
+    .then(async registration => (await registration.getNotifications({ tag: 'ann-' + a.id })).some(n=> n.data && n.data.rev === (a.rev || 0)) || registration.showNotification(title, {
       body,
       icon: 'assets/icons/icon-192.png',                 // same cached static asset the app already ships
-      data: { announcementId: a.id, fallback: true },       // read by the service worker's notificationclick handler
+      data: { announcementId: a.id, fallback: true, rev: a.rev || 0 },       // read by the service worker's notificationclick handler
       tag: 'ann-' + a.id // same id -> same OS notification slot; belt-and-suspenders against a duplicate ever stacking
     }))
     .catch(error => console.error('[notifications] could not show notification:', error));
@@ -1349,11 +1349,51 @@ function homeNextLiveTest(withinMs){
   });
   return best;
 }
+// "Got it" is remembered per revision: plain id for the original, id@rev after the words were edited.
+function annKey(a){ return a.rev ? a.id + '@' + a.rev : a.id; }
+function annIsRead(a){ return ((CURRENT_PROFILE && CURRENT_PROFILE.readAnnouncementIds) || []).includes(annKey(a)); }
+
+/* In-app banner: one at a time under the header, others wait their turn. Closing it never marks anything read. */
+let ANN_QUEUE = [], ANN_SHOWN = null, ANN_TIMER = null, ANN_FOCUS = null;
+function annBanner(a){
+  ANN_QUEUE = ANN_QUEUE.filter(q=> q.id !== a.id);
+  if(ANN_SHOWN && ANN_SHOWN.a.id === a.id){ ANN_SHOWN.node.remove(); ANN_SHOWN = null; clearTimeout(ANN_TIMER); ANN_QUEUE.unshift(a); }
+  else ANN_QUEUE.push(a);
+  annNext();
+}
+function annNext(){
+  if(ANN_SHOWN){ const m = $('.ann-more', ANN_SHOWN.node); m.hidden = !ANN_QUEUE.length; m.textContent = '+' + ANN_QUEUE.length + ' more'; return; }
+  if(!ANN_QUEUE.length || document.visibilityState !== 'visible') return;
+  if(TMS_ACTIVE){ clearTimeout(ANN_TIMER); ANN_TIMER = setTimeout(annNext, 5000); return; }   // never over a running test
+  const a = ANN_QUEUE.shift();
+  const node = el(`<div class="ann-banner" role="status">
+    <button type="button" class="ann-open">
+      <span class="ann-ico">${icon('megaphone',22)}</span>
+      <span class="ann-text"><span class="ann-label">${a.rev ? 'Updated Announcement' : 'Announcement'}</span>
+        <span class="ann-title">${esc(a.title||'')}</span><span class="ann-msg">${esc(a.message||'')}</span>
+        <span class="ann-cta">Tap to view →<span class="ann-more" hidden></span></span></span>
+    </button>
+    <button type="button" class="ann-x" aria-label="Close">×</button></div>`);
+  ANN_SHOWN = { a, node };
+  $('.ann-x', node).addEventListener('click', ()=> annDismiss());
+  $('.ann-open', node).addEventListener('click', ()=>{ annDismiss(); ANN_FOCUS = a.id; STATE.studentTab = 'announcements'; renderScreen(); });
+  document.body.appendChild(node);
+  ANN_TIMER = setTimeout(annDismiss, 6000);
+  annNext();
+}
+function annDismiss(){
+  if(!ANN_SHOWN) return;
+  const node = ANN_SHOWN.node; ANN_SHOWN = null; clearTimeout(ANN_TIMER);
+  node.classList.add('leaving'); setTimeout(()=>{ node.remove(); annNext(); }, 260);
+}
+function annClear(){ ANN_QUEUE = []; clearTimeout(ANN_TIMER); if(ANN_SHOWN) ANN_SHOWN.node.remove(); ANN_SHOWN = null; }
+document.addEventListener('visibilitychange', ()=> annNext());
+
 // Newest first. Unread = not in students/{uid}.readAnnouncementIds (the existing read-state).
 function homeUnreadAnnouncements(){
   const read = new Set((CURRENT_PROFILE && CURRENT_PROFILE.readAnnouncementIds) || []);
-  return (HOME.ann || []).filter(a=> !read.has(a.id))
-    .sort((a,b)=> (tsToMs(b.createdAt)||0) - (tsToMs(a.createdAt)||0));
+  const at = a=> tsToMs(a.rev ? a.updatedAt : a.createdAt) || 0;
+  return (HOME.ann || []).filter(a=> !read.has(annKey(a))).sort((a,b)=> at(b) - at(a));
 }
 // Last recorded class opened on THIS device (localStorage only), keyed per student AND per batch:
 // a student in several batches keeps one independent "Continue Learning" item for each, and the
@@ -1403,22 +1443,19 @@ function startAnnouncementNotifications(){
   registerPush();
   if(NOTIF_UNSUB) return;
   const gen = ++NOTIF_GEN;
-  let seenIds = null; // null = first snapshot not processed yet
+  let seen = null; // id -> rev; null = first snapshot not processed yet
   syncAndGetMyBatchIds().then(ids=>{
     if(gen !== NOTIF_GEN || !ids.length || NOTIF_UNSUB) return; // logged out (or already started elsewhere) while this was resolving
     NOTIF_UNSUB = listenContentByBatchIds(COL.announcements, ids, {field:'active', value:true}, items=>{
       HOME.ann = items; homeEmit();   // Dashboard "What's Next" reuses this same listener's data — no second announcement listener
-      if(seenIds === null){
-        // First delivery after (re)attaching is the existing backlog, not
-        // "new" — mark it all seen and never notify for it (Part G).
-        seenIds = new Set(items.map(a=>a.id));
-        return;
-      }
+      const now = new Map(items.map(a=> [a.id, a.rev || 0]));
+      if(seen === null){ seen = now; return; }   // the existing backlog is never announced
       items.forEach(a=>{
-        if(seenIds.has(a.id)) return; // already-known doc re-delivered — reconnect/metadata-only change/etc. (Part F)
-        seenIds.add(a.id);
+        if(seen.get(a.id) === (a.rev || 0) || annIsRead(a)) return;   // same revision re-delivered, or already acknowledged
+        annBanner(a);
         showAnnouncementNotification(a);
       });
+      seen = now;   // one that was removed or deactivated counts as new if it returns
     }, err=>{
       console.error('[notifications] announcement listener failed:', err);
       if(HOME.ann === null){ HOME.ann = []; homeEmit(); }
@@ -1429,6 +1466,7 @@ function startAnnouncementNotifications(){
 
 function stopAnnouncementNotifications(){
   PUSH_STATE = 'off';
+  annClear();
   if(PUSH_ON){ PUSH_ON = false; firebase.messaging().deleteToken().catch(()=>{}); if(CURRENT_PROFILE) delete CURRENT_PROFILE.fcmToken; }
   NOTIF_GEN++;
   if(NOTIF_UNSUB){ try{ NOTIF_UNSUB(); }catch(e){} NOTIF_UNSUB = null; }
@@ -1712,13 +1750,13 @@ function renderDashWhatsNext(container){
     if(unread.length){
       const a = unread[0];
       const card = el(`<div class="card">
-        <span class="badge badge-paid">New Announcement</span>
+        <span class="badge badge-paid">${a.rev ? 'Updated' : 'New'} Announcement</span>
         <div style="font-size:15px;font-weight:700;margin:8px 0 2px">${esc(a.title||'Announcement')}</div>
         <div style="font-size:12.5px;color:var(--text-dim);white-space:pre-wrap;overflow-wrap:anywhere">${esc(a.message||'')}</div>
-        <button class="btn btn-primary" type="button" style="margin-top:12px">Got it ✓</button>
+        <button class="btn btn-primary" type="button" style="margin-top:12px">Got it? Tap here for YES ✓</button>
       </div>`);
       const btn = $('button', card);
-      btn.addEventListener('click', ()=>{ btn.disabled = true; markAnnouncementRead(a.id); });
+      btn.addEventListener('click', ()=>{ btn.disabled = true; markAnnouncementRead(a); });
       other.appendChild(card);
       const more = unread.length - 1;
       if(more > 0){
@@ -4217,29 +4255,31 @@ function renderAnnouncementsList(box, items){
   if(!items.length){ box.appendChild(el(`<div class="empty-state"><div class="icon">${icon('megaphone',15,'ic-k')}</div>No announcements yet.</div>`)); return; }
   const readIds = new Set((CURRENT_PROFILE && CURRENT_PROFILE.readAnnouncementIds) || []);
   items.forEach(a=>{
-    const isUnread = !readIds.has(a.id);
+    const isUnread = !readIds.has(annKey(a));
     const card = el(`<div class="item-card">
       <div class="item-top"><div class="item-icon">${icon('megaphone',15,'ic-k')}</div><div class="item-info">
         <div class="item-title">${esc(a.title)}</div>
         <div class="item-meta" style="white-space:pre-wrap">${esc(a.message)}</div>
         <div class="item-badges">
-          ${isUnread ? "<span class=\"badge badge-paid\">"+''+"New</span>" : ''}
+          ${isUnread ? "<span class=\"badge badge-paid\">"+(a.rev ? 'Updated' : 'New')+"</span>" : ''}
           <span class="badge badge-muted">${esc(a.batchName||'')}</span>
           <span class="badge badge-muted">${fmtDate(a.createdAt)}</span>
         </div>
-        ${isUnread ? '<button class="btn btn-primary" type="button" data-got style="width:auto;padding:8px 16px;font-size:13px;margin-top:10px">Got it ✓</button>' : ''}
+        ${isUnread ? '<button class="btn btn-primary" type="button" data-got style="width:auto;padding:8px 16px;font-size:13px;margin-top:10px">Got it? Tap here for YES ✓</button>' : ''}
       </div></div>
     </div>`);
     // Only this explicit button marks an announcement read — rendering or opening the page never does.
     if(isUnread){
       const gotBtn = $('[data-got]', card);
-      gotBtn.addEventListener('click', ()=>{ gotBtn.disabled = true; markAnnouncementRead(a.id); });
+      gotBtn.addEventListener('click', ()=>{ gotBtn.disabled = true; markAnnouncementRead(a); });
     }
     box.appendChild(card);
+    if(ANN_FOCUS === a.id){ ANN_FOCUS = null; card.classList.add('ann-focus'); setTimeout(()=> card.scrollIntoView({ block:'center', behavior:'smooth' }), 60); }
   });
 }
 
-function markAnnouncementRead(id){
+function markAnnouncementRead(a){
+  const id = a && annKey(a);
   if(!CURRENT_USER || !CURRENT_PROFILE || !id) return;
   const cur = CURRENT_PROFILE.readAnnouncementIds || [];
   if(cur.includes(id)) return;                       // already read — never write twice
@@ -4544,7 +4584,7 @@ function adminCodeLoadFailed(err){
   if(!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('message', ev=>{
     const d = ev && ev.data;
-    if(d && d.type === 'tms-push'){ if(CURRENT_ROLE === 'student') toast(`${d.title}: ${d.body}`); return; }
+    if(d && d.type === 'tms-push'){ if(CURRENT_ROLE === 'student' && !/^(New announcement|Announcement updated)$/.test(d.title)) toast(`${d.title}: ${d.body}`); return; }
     if(!d || d.type !== 'tms-open-announcements') return;
     if(STATE.screen !== 'student' || CURRENT_ROLE !== 'student') return;   // signed out / admin: leave the app where it is
     if(TMS_ACTIVE) return;                                                  // never pull a student out of a running test

@@ -875,3 +875,23 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .btn-warning{background:var(--surface-2);color:var(--accent);border-color:var(--accent)}
 .asg-meta .brk,.card .brk{flex-basis:100%;height:0;margin:0}
 .rr-late{font-size:10.5px;font-weight:600;color:var(--warning);padding:0 0 6px 28px}
+
+/* Announcement banner */
+.ann-banner{position:fixed;z-index:30;left:50%;transform:translateX(-50%);top:calc(var(--hdr-h) + env(safe-area-inset-top,0px) + 8px);width:min(560px,calc(100% - 20px));
+  display:flex;border-radius:18px;background:linear-gradient(135deg,#3b2485 0%,#2a1661 55%,#1b0f42 100%);border:1px solid rgba(155,140,232,.65);
+  box-shadow:0 10px 30px rgba(0,0,0,.5),0 0 22px rgba(127,119,221,.35);color:#fff;animation:annIn .32s ease-out}
+.ann-banner.leaving{animation:annOut .26s ease-in forwards}
+.ann-open{flex:1;min-width:0;display:flex;gap:12px;align-items:center;text-align:left;background:none;border:0;color:inherit;font:inherit;padding:12px 40px 12px 12px;cursor:pointer}
+.ann-ico{flex:0 0 44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14)}
+.ann-text{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ann-label{align-self:flex-start;background:#ffc933;color:#241238;font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 9px}
+.ann-title,.ann-msg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ann-title{font-size:15px;font-weight:700}
+.ann-msg{font-size:12.5px;color:#d5ccf7}
+.ann-cta{font-size:12.5px;font-weight:700;color:#c3b6ff;margin-top:2px}
+.ann-more{margin-left:10px;color:#ffc933}
+.ann-x{position:absolute;top:6px;right:6px;width:32px;height:32px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font-size:18px;cursor:pointer}
+.item-card.ann-focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+@keyframes annIn{from{opacity:0;transform:translate(-50%,-16px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes annOut{to{opacity:0;transform:translate(-50%,-16px)}}
+@media (prefers-reduced-motion:reduce){.ann-banner,.ann-banner.leaving{animation-duration:.01s}}
