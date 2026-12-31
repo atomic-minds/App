@@ -207,7 +207,7 @@ async function openAssignment(a, sub, uid){
       asgCall({ action:'getpaper', assignmentId:a.id }).then(o=>{ holder.textContent = ''; return asgShowFiles(holder, o.files); })
         .catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the question paper: ' + e.message; });
     }
-    let timer = null, busy = false;
+    let timer = null, busy = false, chosen = null;
     const send = $('.btn-primary', box), pick = $('input', box);
     function tick(){
       if(!box.isConnected) return clearInterval(timer);
@@ -218,24 +218,26 @@ async function openAssignment(a, sub, uid){
       $('b', bar).textContent = open ? '' : asgLeft((writing ? ends.write : ends.upload) - now);
       bar.classList.toggle('late', !writing || ends.write - now <= 5*60000);
       const paperBox = $('.asg-paper', box); if(paperBox) paperBox.hidden = !writing;
-      if(now >= ends.upload){ clearInterval(timer); if(!busy) $('.asg-body', box).innerHTML = '<div class="card">Time is over. Answers can’t be submitted now.</div>'; }
+      if(now >= ends.upload){ clearInterval(timer); if(chosen) chosen.close(); if(!busy) $('.asg-body', box).innerHTML = '<div class="card">Time is over. Answers can’t be submitted now.</div>'; }
     }
     if(ends){ timer = setInterval(tick, 1000); tick(); }
     asgAwake(box);
     $('.sheet-close', box).addEventListener('click', ()=>{ clearInterval(timer); box.remove(); });
-    const chosen = asgPicker(box, pick);
+    chosen = asgPicker(box, pick);
     send.addEventListener('click', async ()=>{
       if(!chosen.ready()) return toast('Choose your answers');
       busy = true; send.disabled = true; send.innerHTML = '<span class="spinner sm"></span>Uploading…';
       let uploaded = false;
+      chosen.lock(true);
       try{
         const out = await asgCall({ action:'upload', assignmentId:a.id, files: await chosen() });
         uploaded = true;
+        send.innerHTML = '<span class="spinner sm"></span>Saving submission…';
         await ref.update({ status:'submitted', fileIds:out.fileIds, submittedAt: firebase.firestore.FieldValue.serverTimestamp() });
         clearInterval(timer); box.remove(); toast('Answers submitted');
         openCopy(a, { status:'submitted' }, uid + '_' + a.id);
       }catch(e){
-        console.error(e); busy = false; send.disabled = false; send.textContent = 'Submit answers';
+        console.error(e); busy = false; chosen.lock(false); send.disabled = false; send.textContent = 'Submit answers';
         let msg = $('.asg-err', box); if(!msg){ msg = el('<div class="asg-err"></div>'); send.after(msg); }
         msg.textContent = !uploaded ? 'Upload failed: ' + e.message
           : e.code === 'permission-denied' ? 'Your submission was not accepted. The time may be over, so tell your teacher.'
@@ -689,23 +691,44 @@ async function asgPhotoPage(file){
   return c.toDataURL('image/jpeg', 0.82);
 }
 function asgPicker(box, pick){
-  const note = $('.asg-pick span', box), host = $('.asg-thumbs', box), send = $('.btn-primary', box);
-  let pages = [], pdf = null;
+  const note = $('.asg-pick span', box), label = $('.asg-pick', box), host = $('.asg-thumbs', box), send = $('.btn-primary', box);
+  let pages = [], pdf = null, pdfInfo = null, ed = null, locked = false;
+  const FULL = [0,0,1,1];
+  const load = async src=>{ const i = new Image(); i.src = src; await i.decode(); return i; };
+  const canvas = (w, h)=>{ const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+  // Every edit is redrawn from the untouched photo, so it can be reset and quality does not keep dropping.
+  async function turned(p){
+    const i = await load(p.orig), side = p.rot % 180, c = canvas(side ? i.height : i.width, side ? i.width : i.height), g = c.getContext('2d');
+    g.translate(c.width/2, c.height/2); g.rotate(p.rot*Math.PI/180); g.drawImage(i, -i.width/2, -i.height/2);
+    return c;
+  }
+  async function render(p){
+    if(!p.rot && p.crop.join() === FULL.join()) return void (p.url = p.orig);
+    const t = await turned(p), [x1,y1,x2,y2] = p.crop, w = (x2-x1)*t.width, h = (y2-y1)*t.height, c = canvas(ASG_W, ASG_W*h/w);
+    c.getContext('2d').drawImage(t, x1*t.width, y1*t.height, w, h, 0, 0, c.width, c.height);
+    p.url = c.toDataURL('image/jpeg', 0.85);
+  }
+  const newPage = async file=>{ const orig = await asgPhotoPage(file); return { orig, url:orig, rot:0, crop:FULL.slice() }; };
+
   function paint(){
-    note.textContent = pdf ? pdf.name : pages.length ? `${pages.length} page(s). Tap to add more` : 'One PDF, or photos (up to 10 MB)';
+    label.firstElementChild.nextElementSibling.textContent = pdf ? 'Replace PDF' : pages.length ? 'Add more pages' : 'Choose your answers';
+    note.textContent = pdf ? 'Ready to submit' : pages.length ? `${pages.length} page${pages.length > 1 ? 's' : ''} ready. Tap a page to edit it` : 'One PDF, or photos (up to 10 MB)';
     host.innerHTML = '';
-    pages.forEach((u,i)=>{
-      const t = el(`<figure><img src="${u}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button" class="asg-grip" aria-label="Drag to reorder">⠿</button><button type="button" aria-label="Rotate">⟳</button><button type="button" aria-label="Remove">✕</button></figure>`);
-      const [grip, turn, del] = $all('button', t);
-      turn.addEventListener('click', async ()=>{
-        const img = new Image(); img.src = u; await img.decode();
-        const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = img.height; c.height = img.width;
-        g.translate(c.width, 0); g.rotate(Math.PI/2); g.drawImage(img, 0, 0);
-        const k = document.createElement('canvas'); k.width = ASG_W; k.height = Math.round(ASG_W*c.height/c.width);
-        k.getContext('2d').drawImage(c, 0, 0, k.width, k.height);
-        pages[pages.indexOf(u)] = k.toDataURL('image/jpeg', 0.85); paint();
-      });
+    if(pdf){
+      const card = el(`<div class="asg-pdf"><div class="asg-pdf-view"></div><div><b></b><small></small><button type="button" class="btn-sm btn-ghost">Remove PDF</button></div></div>`);
+      $('b', card).textContent = pdf.name;
+      const size = (pdf.size/1048576).toFixed(1) + ' MB';
+      const show = ()=>{ $('small', card).textContent = size + (pdfInfo.pages ? ` · ${pdfInfo.pages} page${pdfInfo.pages > 1 ? 's' : ''}` : ''); if(pdfInfo.thumb) $('.asg-pdf-view', card).appendChild(pdfInfo.thumb); };
+      show();
+      $('button', card).addEventListener('click', ()=>{ if(locked) return; pdf = null; paint(); });
+      return void host.appendChild(card);
+    }
+    pages.forEach((p,i)=>{
+      const t = el(`<figure data-i="${i}" role="button" tabindex="0" aria-label="Edit page ${i+1}"><img src="${p.url}" alt="Page ${i+1}"><figcaption>${i+1}</figcaption><button type="button" class="asg-grip" aria-label="Drag to reorder">⠿</button></figure>`);
+      const grip = $('button', t);
+      t.addEventListener('click', e=>{ if(!locked && e.target !== grip) edit(i); });
       grip.addEventListener('pointerdown', e=>{
+        if(locked) return;
         e.preventDefault(); grip.setPointerCapture(e.pointerId); t.classList.add('dragging');
         // the dragged figure stays put in the DOM (moving it would drop the touch); its neighbours move past it
         grip.onpointermove = m=>{
@@ -717,32 +740,118 @@ function asgPicker(box, pick){
         };
         grip.onpointerup = grip.onpointercancel = ()=>{
           grip.onpointermove = null;
-          pages = Array.from(host.children, n=> $('img', n).getAttribute('src')); paint();
+          pages = Array.from(host.children, n=> pages[+n.dataset.i]); paint();
         };
       });
-      del.addEventListener('click', ()=>{ pages.splice(i, 1); paint(); });
       host.appendChild(t);
     });
   }
+
+  function edit(at){
+    let cropping = null, working = false, armed = false;
+    ed = el(`<div class="overlay open asg-ed"><div class="asg-ed-top"><button type="button" class="btn-sm btn-ghost" data-a="prev" aria-label="Previous page">‹</button><b></b><button type="button" class="btn-sm btn-ghost" data-a="next" aria-label="Next page">›</button></div>
+      <div class="asg-ed-stage"><div class="asg-ed-frame"><img alt="Page"><div class="asg-crop" hidden><i></i><i></i><i></i><i></i></div></div></div>
+      <div class="asg-ed-tools"></div><button type="button" class="btn btn-primary" data-close>Done</button><input type="file" accept="image/*" hidden></div>`);
+    const tools = $('.asg-ed-tools', ed), img = $('img', ed), frame = img.parentNode, cropEl = $('.asg-crop', ed), file = $('input', ed), done = $('[data-close]', ed), mine = ed;
+    const button = (a, text)=> `<button type="button" class="btn-sm btn-ghost" data-a="${a}">${text}</button>`;
+    const place = ()=>{ const [x1,y1,x2,y2] = cropping; Object.assign(cropEl.style, { left:x1*100+'%', top:y1*100+'%', width:(x2-x1)*100+'%', height:(y2-y1)*100+'%' }); };
+    async function draw(){
+      const p = pages[at];
+      $('b', ed).textContent = `Page ${at+1} of ${pages.length}`;
+      $('[data-a=prev]', ed).disabled = !!cropping || at === 0; $('[data-a=next]', ed).disabled = !!cropping || at === pages.length-1;
+      img.src = cropping ? (await turned(p)).toDataURL('image/jpeg', 0.85) : p.url;
+      cropEl.hidden = !cropping; done.hidden = !!cropping; armed = false;
+      tools.innerHTML = cropping ? button('cancel','Cancel') + button('reset','Full page') + button('apply','Apply crop')
+        : button('crop','Crop') + button('rotate','Rotate') + button('retake','Retake') + button('delete','Delete');
+      if(cropping) place();
+    }
+    frame.addEventListener('pointerdown', e=>{
+      if(!cropping) return;
+      e.preventDefault(); frame.setPointerCapture(e.pointerId);
+      const at01 = m=>{ const r = frame.getBoundingClientRect(); return [Math.min(1, Math.max(0, (m.clientX-r.left)/r.width)), Math.min(1, Math.max(0, (m.clientY-r.top)/r.height))]; };
+      const [x,y] = at01(e), ix = Math.abs(x-cropping[0]) < Math.abs(x-cropping[2]) ? 0 : 2, iy = Math.abs(y-cropping[1]) < Math.abs(y-cropping[3]) ? 1 : 3;
+      const move = m=>{
+        const [nx,ny] = at01(m);
+        cropping[ix] = ix ? Math.max(nx, cropping[0]+0.15) : Math.min(nx, cropping[2]-0.15);
+        cropping[iy] = iy === 3 ? Math.max(ny, cropping[1]+0.15) : Math.min(ny, cropping[3]-0.15);
+        place();
+      };
+      frame.onpointermove = move; frame.onpointerup = frame.onpointercancel = ()=>{ frame.onpointermove = null; };
+    });
+    async function act(a){
+      const p = pages[at];
+      if(a === 'prev') at--;
+      else if(a === 'next') at++;
+      else if(a === 'crop') cropping = p.crop.slice();
+      else if(a === 'cancel') cropping = null;
+      else if(a === 'reset') cropping = FULL.slice();
+      else if(a === 'apply'){ p.crop = cropping; cropping = null; await render(p); paint(); }
+      else if(a === 'rotate'){ const [x1,y1,x2,y2] = p.crop; p.crop = [1-y2, x1, 1-y1, x2]; p.rot = (p.rot+90) % 360; await render(p); paint(); }
+      else if(a === 'retake') return file.click();
+      else if(a === 'delete'){
+        if(!armed){ armed = true; $('[data-a=delete]', tools).textContent = 'Tap again'; return; }
+        pages.splice(at, 1); paint();
+        if(!pages.length) return mine.remove();
+        at = Math.min(at, pages.length-1);
+      }
+      await draw();
+    }
+    async function guard(run){
+      if(working) return;
+      working = true;
+      try{ await run(); }catch(e){ console.error(e); toast(e.message || 'Couldn’t edit this page'); }
+      working = false;
+    }
+    mine.addEventListener('click', e=>{ const b = e.target.closest('[data-a]'); if(b && !b.disabled) guard(()=> act(b.dataset.a)); });
+    file.addEventListener('change', ()=>{ const f = file.files[0]; file.value = ''; if(f) guard(async ()=>{ pages[at] = await newPage(f); paint(); await draw(); }); });
+    done.addEventListener('click', ()=> mine.remove());
+    document.body.appendChild(mine);
+    draw();
+  }
+
+  async function readPdf(doc){
+    const info = { pages:0, thumb:null };
+    try{ // preview only: a PDF that cannot be previewed can still be submitted
+      if(!window.pdfjsLib) await asgScript(ASG_PDFJS + 'pdf.min.js');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = ASG_PDFJS + 'pdf.worker.min.js';
+      const d = await pdfjsLib.getDocument({ data: new Uint8Array(await doc.arrayBuffer()), isEvalSupported:false }).promise;
+      info.pages = d.numPages;
+      const page = await d.getPage(1), vp = page.getViewport({ scale: 200 / page.getViewport({ scale:1 }).width }), c = canvas(vp.width, vp.height);
+      await page.render({ canvasContext:c.getContext('2d'), viewport:vp }).promise;
+      info.thumb = c;
+    }catch(e){ console.error(e); }
+    return info;
+  }
+
   pick.addEventListener('change', async ()=>{
     const files = Array.from(pick.files); pick.value = '';
-    if(!files.length) return;
+    if(!files.length || locked) return;
     send.disabled = true; note.innerHTML = '<span class="spinner sm"></span>Preparing pages…';
     try{
       const doc = files.find(f=> /pdf$/i.test(f.type || f.name));
-      if(doc){ pdf = doc; pages = []; }
-      else { for(const f of files) pages.push(await asgPhotoPage(f)); pdf = null; }
-      paint();
-    }catch(e){ console.error(e); paint(); toast(e.message); }
-    send.disabled = false;
+      if(doc){
+        if(doc.size > ASG_MAX_BYTES) throw new Error('This PDF is over 10 MB');
+        pdfInfo = await readPdf(doc);
+        if(pages.length || files.length > 1) toast('The PDF replaces the photos');
+        pdf = doc; pages = [];
+      } else {
+        const added = [];
+        for(const f of files) added.push(await newPage(f));
+        pages = pages.concat(added); pdf = null;
+      }
+    }catch(e){ console.error(e); toast(e.message); }
+    paint(); send.disabled = false;
   });
   const get = async ()=>{
-    const blob = pdf || (pages.length && asgPdf(pages));
+    const blob = pdf || (pages.length && asgPdf(pages.map(p=> p.url)));
     if(!blob) throw new Error('Choose your answers first');
     if(blob.size > ASG_MAX_BYTES) throw new Error('Files are over 10 MB');
     return [{ type:'application/pdf', data: await asgBase64(blob) }];
   };
   get.ready = ()=> !!(pdf || pages.length);
+  get.close = ()=>{ if(ed) ed.remove(); };
+  // while uploading, nothing can be changed
+  get.lock = on=>{ locked = on; pick.disabled = on; label.classList.toggle('locked', on); host.classList.toggle('locked', on); };
   return get;
 }
 // ---------- evaluated PDF: A4 pages drawn on canvas (same text boxes as the editor), then wrapped as a PDF ----------
