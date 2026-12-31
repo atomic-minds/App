@@ -3803,17 +3803,30 @@ function renderAdminAnnouncements(container){
     const btn = $('#saveAnnouncement',container); btn.disabled = true;
     try{
       if(editingId){
-        const [oldTitle, oldMessage, oldBatch] = editingOrig;
-        const changed = title !== oldTitle.trim() || message !== oldMessage.trim();
-        if(!changed && batchId === oldBatch){ toast('No changes'); }
-        else {
+        const id = editingId, [seenTitle, seenMessage, seenBatch] = editingOrig;
+        // audience only, one batch -> Free Demo: that can be most students, so ask first
+        if(batchId === GENERAL_BATCH_ID && seenBatch !== GENERAL_BATCH_ID && title === seenTitle.trim() && message === seenMessage.trim()
+          && !await adminConfirmSheet({ title:'Show this in Free Demo?', lines:['Every active student outside the old batch will be notified.'], confirm:'Save and notify' })){ btn.disabled = false; return; }
+        // compared with what is stored now, not with what this tab loaded, so a stale tab cannot reuse a revision
+        const ref = db.collection(COL.announcements).doc(id);
+        const r = await db.runTransaction(async tx=>{
+          const d = await tx.get(ref);
+          if(!d.exists) return { gone:true };
+          const old = d.data();
+          const changed = title !== (old.title||'').trim() || message !== (old.message||'').trim();
+          if(!changed && batchId === old.batchId) return { same:true };
           // rev rises only when the words change; students' "Got it" is stored per revision, so this re-opens it
           const data = { title, message, batchId, batchName, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
-          if(changed) data.rev = editingRev + 1;
-          await db.collection(COL.announcements).doc(editingId).update(data);
+          if(changed) data.rev = (old.rev || 0) + 1;
+          tx.update(ref, data);
+          return { changed, rev: changed ? data.rev : (old.rev || 0), oldBatch: old.batchId, active: old.active !== false };
+        });
+        if(r.gone) toast('This announcement was deleted');
+        else if(r.same) toast('No changes');
+        else {
           toast('Announcement updated');
-          if(editingActive && changed) pushNotify({ batchId }, 'Announcement updated', title, 'announcements', 'ann-' + editingId);
-          else if(editingActive && oldBatch !== GENERAL_BATCH_ID) pushNotify({ batchId }, 'New announcement', title, 'announcements', 'ann-' + editingId);
+          if(r.active && r.changed) pushNotify({ batchId }, 'Announcement updated', title, 'announcements', annTag(id, r.rev));
+          else if(r.active && r.oldBatch !== GENERAL_BATCH_ID) pushNotify({ batchId, excludeBatchId:r.oldBatch }, 'New announcement', title, 'announcements', annTag(id, r.rev));
         }
       } else {
         const added = await db.collection(COL.announcements).add({
@@ -3884,7 +3897,7 @@ function renderAdminAnnouncements(container){
           try{
             await db.collection(COL.announcements).doc(a.id).update({ active: a.active===false, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
             toast(a.active===false ? 'Activated' : 'Deactivated');
-            if(a.active===false) pushNotify({ batchId:a.batchId }, 'New announcement', a.title, 'announcements', 'ann-' + a.id);
+            if(a.active===false) pushNotify({ batchId:a.batchId }, 'New announcement', a.title, 'announcements', annTag(a.id, a.rev));
           }catch(err){ console.error(err); toast('Action failed — check your connection.'); }
           b.disabled = false;
         }

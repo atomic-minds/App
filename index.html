@@ -1212,11 +1212,11 @@ function showAnnouncementNotification(a){
   const title = 'Atomic Minds';
   const body = (a.rev ? 'Announcement updated' : 'New announcement') + (clipped ? (': ' + clipped) : '');
   navigator.serviceWorker.ready
-    .then(async registration => (await registration.getNotifications({ tag: 'ann-' + a.id })).some(n=> n.data && n.data.rev === (a.rev || 0)) || registration.showNotification(title, {
+    .then(async registration => (await registration.getNotifications({ tag: annTag(a.id, a.rev) })).length || registration.showNotification(title, {
       body,
       icon: 'assets/icons/icon-192.png',                 // same cached static asset the app already ships
       data: { announcementId: a.id, fallback: true, rev: a.rev || 0 },       // read by the service worker's notificationclick handler
-      tag: 'ann-' + a.id // same id -> same OS notification slot; belt-and-suspenders against a duplicate ever stacking
+      tag: annTag(a.id, a.rev) // same id -> same OS notification slot; belt-and-suspenders against a duplicate ever stacking
     }))
     .catch(error => console.error('[notifications] could not show notification:', error));
 }
@@ -1350,11 +1350,25 @@ function homeNextLiveTest(withinMs){
   return best;
 }
 // "Got it" is remembered per revision: plain id for the original, id@rev after the words were edited.
+function annTag(id, rev){ return 'ann-' + id + (rev ? '-r' + rev : ''); }
 function annKey(a){ return a.rev ? a.id + '@' + a.rev : a.id; }
 function annIsRead(a){ return ((CURRENT_PROFILE && CURRENT_PROFILE.readAnnouncementIds) || []).includes(annKey(a)); }
 
 /* In-app banner: one at a time under the header, others wait their turn. Closing it never marks anything read. */
-let ANN_QUEUE = [], ANN_SHOWN = null, ANN_TIMER = null, ANN_FOCUS = null;
+let ANN_QUEUE = [], ANN_SHOWN = null, ANN_TIMER = null, ANN_FOCUS = null, ANN_WATCH = null, ANN_LEAVING = false;
+function annBlocked(){ return !!TMS_ACTIVE || !!document.querySelector('.overlay.open, .drawer-overlay.open'); }
+// Watches for sheets opening and closing, only while a banner is waiting or showing (no polling).
+function annWatch(){
+  const need = !!(ANN_SHOWN || ANN_QUEUE.length);
+  if(need && !ANN_WATCH){ ANN_WATCH = new MutationObserver(annSync); ANN_WATCH.observe(document.body, { subtree:true, childList:true, attributes:true, attributeFilter:['class'] }); }
+  else if(!need && ANN_WATCH){ ANN_WATCH.disconnect(); ANN_WATCH = null; }
+}
+function annSync(){
+  if(ANN_SHOWN){
+    if(!annBlocked()) return;
+    clearTimeout(ANN_TIMER); ANN_SHOWN.node.remove(); ANN_QUEUE.unshift(ANN_SHOWN.a); ANN_SHOWN = null;   // back in line, not lost
+  } else if(!ANN_LEAVING && ANN_QUEUE.length && !annBlocked()) annNext();
+}
 function annBanner(a){
   ANN_QUEUE = ANN_QUEUE.filter(q=> q.id !== a.id);
   if(ANN_SHOWN && ANN_SHOWN.a.id === a.id){ ANN_SHOWN.node.remove(); ANN_SHOWN = null; clearTimeout(ANN_TIMER); ANN_QUEUE.unshift(a); }
@@ -1363,13 +1377,13 @@ function annBanner(a){
 }
 function annNext(){
   if(ANN_SHOWN){ const m = $('.ann-more', ANN_SHOWN.node); m.hidden = !ANN_QUEUE.length; m.textContent = '+' + ANN_QUEUE.length + ' more'; return; }
-  if(!ANN_QUEUE.length || document.visibilityState !== 'visible') return;
-  if(TMS_ACTIVE){ clearTimeout(ANN_TIMER); ANN_TIMER = setTimeout(annNext, 5000); return; }   // never over a running test
+  if(ANN_LEAVING || !ANN_QUEUE.length || document.visibilityState !== 'visible') return;
+  if(annBlocked()){ annWatch(); return; }   // wait for the sheet or test to close
   const a = ANN_QUEUE.shift();
   const node = el(`<div class="ann-banner" role="status">
     <button type="button" class="ann-open">
       <span class="ann-ico">${icon('megaphone',22)}</span>
-      <span class="ann-text"><span class="ann-label">${a.rev ? 'Updated Announcement' : 'Announcement'}</span>
+      <span class="ann-text"><span class="ann-label">${a.rev || a.upd ? 'Updated Announcement' : 'Announcement'}</span>
         <span class="ann-title">${esc(a.title||'')}</span><span class="ann-msg">${esc(a.message||'')}</span>
         <span class="ann-cta">Tap to view →<span class="ann-more" hidden></span></span></span>
     </button>
@@ -1379,14 +1393,15 @@ function annNext(){
   $('.ann-open', node).addEventListener('click', ()=>{ annDismiss(); ANN_FOCUS = a.id; STATE.studentTab = 'announcements'; renderScreen(); });
   document.body.appendChild(node);
   ANN_TIMER = setTimeout(annDismiss, 6000);
+  annWatch();
   annNext();
 }
 function annDismiss(){
   if(!ANN_SHOWN) return;
   const node = ANN_SHOWN.node; ANN_SHOWN = null; clearTimeout(ANN_TIMER);
-  node.classList.add('leaving'); setTimeout(()=>{ node.remove(); annNext(); }, 260);
+  ANN_LEAVING = true; node.classList.add('leaving'); setTimeout(()=>{ node.remove(); ANN_LEAVING = false; annNext(); annWatch(); }, 260);
 }
-function annClear(){ ANN_QUEUE = []; clearTimeout(ANN_TIMER); if(ANN_SHOWN) ANN_SHOWN.node.remove(); ANN_SHOWN = null; }
+function annClear(){ ANN_QUEUE = []; clearTimeout(ANN_TIMER); if(ANN_SHOWN) ANN_SHOWN.node.remove(); ANN_SHOWN = null; annWatch(); }
 document.addEventListener('visibilitychange', ()=> annNext());
 
 // Newest first. Unread = not in students/{uid}.readAnnouncementIds (the existing read-state).
@@ -1443,16 +1458,19 @@ function startAnnouncementNotifications(){
   registerPush();
   if(NOTIF_UNSUB) return;
   const gen = ++NOTIF_GEN;
-  let seen = null; // id -> rev; null = first snapshot not processed yet
+  let seen = null; // id -> revision and words; null = first snapshot not processed yet
   syncAndGetMyBatchIds().then(ids=>{
     if(gen !== NOTIF_GEN || !ids.length || NOTIF_UNSUB) return; // logged out (or already started elsewhere) while this was resolving
     NOTIF_UNSUB = listenContentByBatchIds(COL.announcements, ids, {field:'active', value:true}, items=>{
       HOME.ann = items; homeEmit();   // Dashboard "What's Next" reuses this same listener's data — no second announcement listener
-      const now = new Map(items.map(a=> [a.id, a.rev || 0]));
+      // the words are compared too, so an edit saved by an old admin tab (no rev) is still announced
+      const sig = a=> JSON.stringify([a.rev || 0, a.title || '', a.message || '']);
+      const now = new Map(items.map(a=> [a.id, sig(a)]));
       if(seen === null){ seen = now; return; }   // the existing backlog is never announced
       items.forEach(a=>{
-        if(seen.get(a.id) === (a.rev || 0) || annIsRead(a)) return;   // same revision re-delivered, or already acknowledged
-        annBanner(a);
+        const before = seen.get(a.id), edited = before !== undefined;
+        if(before === sig(a) || (!edited && annIsRead(a))) return;
+        annBanner(edited ? { ...a, upd:true } : a);
         showAnnouncementNotification(a);
       });
       seen = now;   // one that was removed or deactivated counts as new if it returns
