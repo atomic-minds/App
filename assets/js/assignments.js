@@ -1253,7 +1253,7 @@ async function openProgress(student){
       <h3>Results</h3><div class="pg-list">${newest.slice(0,5).map(card).join('') || '<p class="pg-note">No results yet.</p>'}</div>
       ${newest.length > 5 ? `<button class="btn btn-ghost pg-all">Show all ${newest.length}</button>` : ''}
       <p class="pg-note">Test figures use the first attempt of each test.</p>
-      <div class="pg-actions"><button class="btn btn-primary" data-p="down">Download PDF</button><button class="btn btn-ghost" data-p="share">Share PDF</button></div><div class="pg-wa"></div>`;
+      <div class="pg-actions"><button class="btn btn-primary" data-p="down">Download PDF</button></div>`;
     body.addEventListener('click', async e=>{
       const pt = e.target.closest('circle');
       if(pt){ const r = st.tests.slice(-20)[+pt.dataset.i]; return void ($('.pg-tip', body).textContent = `${r.title}: ${r.m}/${r.of} (${r.pct}%), ${pgDay(r.at)}`); }
@@ -1261,16 +1261,11 @@ async function openProgress(student){
       const b = e.target.closest('[data-p]'); if(!b) return;
       try{
         const file = new File([pgPdf(s, d)], name.replace(/[^\p{L}\p{N}]+/gu, '_') + '_report.pdf', { type:'application/pdf' });
-        if(b.dataset.p === 'share' && navigator.canShare && navigator.canShare({ files:[file] })){
-          try{ await navigator.share({ files:[file], title:'Progress report' }); }catch(x){ if(x.name !== 'AbortError') throw x; }
-          return;
-        }
         const a = el('<a></a>'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-        if(b.dataset.p === 'share') toast('This browser can’t share files. The PDF was downloaded; attach it in WhatsApp.');
       }catch(x){ console.error(x); toast('Couldn’t make or share the PDF'); }
     });
     const phone = String(s.guardianPhone || s.phone || '').replace(/\D/g,'').slice(-10);
-    if(admin && phone.length === 10) $('.pg-wa', body).innerHTML = `<a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(`Atomic Minds: progress of ${name}. Average ${val(st.average)}, ${st.attempted} tests attempted, highest ${val(st.highest)}.`)}">Open ${s.guardianPhone ? 'guardian’s' : 'student’s'} WhatsApp chat (summary text)</a>`;
+    if(admin && phone.length === 10) $('.pg-actions', body).insertAdjacentHTML('beforeend', `<a class="btn btn-ghost" aria-label="Open ${s.guardianPhone ? 'guardian’s' : 'student’s'} WhatsApp chat" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(`Atomic Minds: progress of ${name}. Average ${val(st.average)}, ${st.attempted} tests attempted, highest ${val(st.highest)}.`)}">WhatsApp</a>`);
   }catch(e){ console.error(e); body.innerHTML = '<div class="empty-state">Couldn’t load the report. Go back and try again.</div>'; }
 }
 document.addEventListener('click', e=>{ if(e.target.closest('[data-progress]')) openProgress(); });

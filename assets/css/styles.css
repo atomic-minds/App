@@ -987,4 +987,5 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .pg-card{display:flex;justify-content:space-between;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:14px}
 .pg-mark{text-align:right;flex:none}
 .pg-actions{display:flex;gap:8px;margin-top:16px}.pg-actions button{flex:1}
-.pg-wa a{display:block;text-align:center;text-decoration:none;margin-top:8px}
+.pg-actions a{width:auto;flex:none;margin:0;display:flex;align-items:center;justify-content:center;text-decoration:none;padding:0 16px}
+.pg-actions button{margin:0}
