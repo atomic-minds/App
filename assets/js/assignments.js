@@ -356,7 +356,8 @@ function asgViewBar(box){
     }
     label();
   });
-  sheet.addEventListener('scroll', label, { passive:true });
+  let queued = false; // at most one measurement per frame while scrolling
+  sheet.addEventListener('scroll', ()=>{ if(queued) return; queued = true; requestAnimationFrame(()=>{ queued = false; label(); }); }, { passive:true });
   label();
 }
 
@@ -549,11 +550,17 @@ function asgAnnotate(box, a, sub, key, admin){
         draw(pg, p);
         pg.holder.innerHTML = '';
         state.lines.filter(l=> l.p === p).forEach(l=>{
+          // a student cannot give one number to two lines; the teacher still can, for an answer written in two places
+          const taken = new Set(admin ? [] : state.lines.filter(x=> x !== l && x.q).map(x=> x.q));
+          const blank = l.top ? '?' : 'Q?';
           const tag = editLines
-            ? el(`<select class="asg-tag${l.q?'':' empty'}"><option value="">Q?</option>${Array.from({length:total}, (_,i)=>`<option value="${i+1}"${l.q===i+1?' selected':''}>Q${i+1}</option>`).join('')}</select>`)
+            ? el(`<select class="asg-tag${l.q?'':' empty'}"><option value="">${blank}</option>${Array.from({length:total}, (_,i)=> taken.has(i+1) && l.q !== i+1 ? '' : `<option value="${i+1}"${l.q===i+1?' selected':''}>Q${i+1}</option>`).join('')}</select>`)
             : l.q ? el(`<span class="asg-tag">Q${l.q}</span>`) : null;
           if(tag){ tag.style.top = l.y*100 + '%'; pg.holder.appendChild(tag); if(editLines) tag.addEventListener('change', ()=>{ l.q = +tag.value || null; paint(); }); }
-          if(l.top) return;
+          if(l.top){ // placeholder line above the first answer: it cannot be moved or removed, and "?" is never saved as a number
+            if(tag){ tag.classList.add('first'); if(editLines || l.q) pg.holder.appendChild(el('<div class="asg-line" style="top:0"></div>')); }
+            return;
+          }
           const line = el(`<div class="asg-line" style="top:${l.y*100}%">${editLines ? '<button class="grip" aria-label="Move line">⋮⋮</button><button class="x" aria-label="Remove line">✕</button>' : ''}</div>`);
           if(editLines){
             $('.x', line).addEventListener('click', ()=>{ state.lines.splice(state.lines.indexOf(l),1); paint(); });
@@ -1137,3 +1144,133 @@ function asgFormatHelp(){
   $('.sheet-close', box).addEventListener('click', ()=> box.remove());
   $('.btn-primary', box).addEventListener('click', ()=> navigator.clipboard.writeText(ASG_SAMPLE).then(()=> toast('Copied'), ()=> toast('Select and copy the text')));
 }
+
+// ---------- Student Academic Performance Dashboard (admin: openProgress(student); student: openProgress()) ----------
+const pgMs = t=> !t ? 0 : t.toMillis ? t.toMillis() : +new Date(t) || 0;
+const pgDay = t=> t ? new Date(t).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'2-digit' }) : '';
+const pgPct = (m, of)=> Math.round(m / of * 100);
+const pgAvg = list=> list.length ? Math.round(list.reduce((n,x)=> n + x.pct, 0) / list.length) : null;
+// One row per test or assignment. A test counts by its FIRST completed attempt; reattempts are shown, never averaged in.
+function pgBuild(attempts, legacy, subs, tests, asg){
+  const by = {}, rows = [];
+  legacy.forEach(r=>{ (by[r.testId] = by[r.testId] || []).push({ m:r.score, of:r.total, at:pgMs(r.submittedAt), n:0, title:r.testTitle }); });
+  attempts.filter(a=> a.status === 'completed').forEach(a=>{ (by[a.testId] = by[a.testId] || []).push({ m:a.score, of:a.total, at:pgMs(a.submittedAt || a.startedAt), n:a.attemptNumber || 1 }); });
+  Object.keys(by).forEach(id=>{
+    const l = by[id].filter(x=> x.m != null && +x.of > 0).sort((a,b)=> a.at - b.at || a.n - b.n);
+    if(!l.length) return;
+    const f = l[0], t = tests[id] || {};
+    rows.push({ id, kind:'Test', title:t.title || f.title || 'Test', subject:t.subject || '', m:+f.m, of:+f.of, pct:pgPct(f.m, f.of), at:f.at, tries:l.length, best:Math.max(...l.map(x=> pgPct(x.m, x.of))) });
+  });
+  subs.filter(x=> x.status === 'published' && asg[x.assignmentId] && +asg[x.assignmentId].totalMarks > 0 && x.marks != null).forEach(x=>{
+    const a = asg[x.assignmentId];
+    rows.push({ id:x.assignmentId, kind:'Assignment', title:a.title, subject:a.subject || '', m:+x.marks, of:+a.totalMarks, pct:pgPct(x.marks, a.totalMarks), at:pgMs(x.submittedAt), tries:1 });
+  });
+  return rows.sort((a,b)=> a.at - b.at);
+}
+function pgStats(rows, available){
+  const tests = rows.filter(r=> r.kind === 'Test'), done = new Set(tests.map(r=> r.id)), subj = {};
+  rows.forEach(r=>{ if(r.subject) (subj[r.subject] = subj[r.subject] || []).push(r); });
+  const got = available.filter(id=> done.has(id)).length;
+  return { tests, average:pgAvg(tests), highest:tests.length ? Math.max(...tests.map(r=> r.pct)) : null, attempted:tests.length,
+    completion:available.length ? Math.round(got / available.length * 100) : null, got, available:available.length,
+    subjects:Object.keys(subj).map(k=> ({ name:k, pct:pgAvg(subj[k]), n:subj[k].length })).sort((a,b)=> b.pct - a.pct) };
+}
+async function pgLoad(s){
+  const mine = c=> db.collection(c).where('studentId','==',s.id).get().then(q=> q.docs.map(d=> d.data()));
+  const [attempts, legacy, subs, enrolled] = await Promise.all([mine(COL.testAttempts), mine(COL.testResults), mine('submissions'), mine(COL.enrollments)]);
+  const tests = {}, asg = {}, available = [];
+  for(const e of enrolled.filter(e=> e.status === 'active')){
+    try{
+      (await db.collection(COL.tests).where('batchId','==',e.batchId).where('active','==',true).get()).forEach(d=>{
+        tests[d.id] = d.data();
+        if(!(typeof testKind === 'function' && testKind(d.data()) === 'practice')) available.push(d.id);
+      });
+    }catch(x){ console.error(x); }
+  }
+  // names for older work that is no longer in the active lists; one a student may not read stays unnamed
+  const fill = (ids, col, into)=> Promise.all([...new Set(ids)].filter(id=> id && !into[id]).map(id=> db.collection(col).doc(id).get().then(d=>{ if(d.exists) into[id] = d.data(); }).catch(()=>{})));
+  await Promise.all([fill(attempts.concat(legacy).map(x=> x.testId), COL.tests, tests), fill(subs.filter(x=> x.status === 'published').map(x=> x.assignmentId), 'assignments', asg)]);
+  const rows = pgBuild(attempts, legacy, subs, tests, asg);
+  return { rows, stats:pgStats(rows, available) };
+}
+function pgChart(list){
+  if(!list.length) return '<p class="pg-note">No test marks yet.</p>';
+  const l = list.slice(-20), x = i=> l.length === 1 ? 170 : 34 + i * 296 / (l.length-1), y = v=> 130 - Math.max(0, Math.min(100, v)) * 1.15;
+  return `<svg viewBox="0 0 340 150" class="pg-chart">${[0,50,100].map(v=> `<path d="M30 ${y(v)}H334" class="g"/><text x="2" y="${y(v)+4}">${v}%</text>`).join('')}<polyline points="${l.map((r,i)=> x(i)+','+y(r.pct)).join(' ')}"/>${l.map((r,i)=> `<circle cx="${x(i)}" cy="${y(r.pct)}" r="5" data-i="${i}"/>`).join('')}<text x="34" y="147">${pgDay(l[0].at)}</text><text x="334" y="147" text-anchor="end">${pgDay(l[l.length-1].at)}</text></svg><p class="pg-note pg-tip">Tap a point to see the test.${list.length > 20 ? ' Last 20 shown.' : ''}</p>`;
+}
+// The PDF is drawn on A4 canvases and wrapped with the app's own image-to-PDF writer.
+function pgPdf(s, d){
+  const pages = [], W = 1240, H = 1754, P = '#3b1578';
+  let c, g, y;
+  const add = ()=>{ c = document.createElement('canvas'); c.width = W; c.height = H; g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,W,H); pages.push(c); y = 100; };
+  const text = (t, x, size, color, bold, max)=>{ g.font = `${bold ? 700 : 400} ${size}px system-ui,sans-serif`; g.fillStyle = color || '#222'; let v = String(t); if(max){ while(v.length > 4 && g.measureText(v).width > max) v = v.slice(0,-2) + '…'; } g.fillText(v, x, y); };
+  const room = h=>{ if(y + h > H - 80) add(); };
+  const head = t=>{ room(150); y += 40; text(t, 80, 34, P, true); y += 50; };
+  const st = d.stats, val = v=> v == null ? '—' : v + '%';
+  add(); text('Atomic Minds', 80, 52, P, true); y += 50; text('Academic Performance Report', 80, 32, '#6b5ca5');
+  y += 70; text(s.fullName || s.name || 'Student', 80, 40, '#111', true); y += 44;
+  text([s.class && 'Class ' + s.class, s.school, 'Generated ' + pgDay(Date.now())].filter(Boolean).join('  ·  '), 80, 26, '#555', false, 1080);
+  y += 100;
+  [['Average', val(st.average)], ['Tests attempted', st.attempted], ['Highest', val(st.highest)], ['Completion', val(st.completion)]].forEach(([k,v],i)=>{
+    const x = 80 + i*275; g.fillStyle = '#f1edfd'; g.fillRect(x, y-60, 255, 140); text(v, x+20, 48, P, true); y += 50; text(k, x+20, 24, '#555'); y -= 50;
+  });
+  y += 100;
+  if(st.tests.length > 1){
+    head('Test performance over time'); const l = st.tests.slice(-20), top = y;
+    [0,50,100].forEach(v=>{ y = top + 300 - v*3; text(v + '%', 80, 22, '#777'); g.fillStyle = '#ddd'; g.fillRect(160, y, 1000, 2); });
+    g.strokeStyle = P; g.lineWidth = 5; g.beginPath(); l.forEach((r,i)=> g[i ? 'lineTo' : 'moveTo'](160 + i*1000/(l.length-1), top + 300 - Math.min(100, r.pct)*3)); g.stroke();
+    y = top + 340;
+  }
+  if(st.subjects.length){
+    head('Subject-wise average');
+    st.subjects.forEach(u=>{ room(50); text(u.name, 80, 26, '#222', false, 300); g.fillStyle = '#eee'; g.fillRect(400, y-22, 640, 24); g.fillStyle = P; g.fillRect(400, y-22, 6.4*Math.min(100, u.pct), 24); text(u.pct + '%', 1065, 26, '#222', true); y += 50; });
+  }
+  head(`Watch time: ${Math.round(s.watchMinutes || 0)} minutes`);
+  head('Complete result history');
+  d.rows.slice().reverse().forEach(r=>{ room(50); text(pgDay(r.at), 80, 23, '#555'); text(r.title + (r.kind === 'Assignment' ? ' (assignment)' : ''), 240, 25, '#222', false, 550); text(r.subject, 810, 23, '#555', false, 160); text(`${r.m}/${r.of}`, 985, 25, '#222', true); text(r.pct + '%', 1090, 25, P, true); y += 46; });
+  room(60); y += 30; text('Test figures use the first attempt of each test.', 80, 22, '#777');
+  return asgPdf(pages.map(p=> p.toDataURL('image/jpeg', 0.9)));
+}
+async function openProgress(student){
+  if(document.querySelector('.pg-screen')) return;
+  const admin = !!student;
+  const screen = el(`<div class="overlay open rs-screen pg-screen"><div class="rs-page"><header class="rs-head"><button class="btn-sm btn-ghost" type="button" data-close>← Back</button><div class="rs-title">Academic Performance</div></header><div class="pg-body"><div class="spinner"></div></div></div></div>`);
+  $('[data-close]', screen).addEventListener('click', ()=> screen.remove());
+  document.body.appendChild(screen);
+  const body = $('.pg-body', screen);
+  try{
+    // a student can only ever load the signed-in account; the Firestore rules enforce the same
+    let s = student;
+    if(!admin){ const uid = firebase.auth().currentUser.uid; s = Object.assign({}, (await db.collection('students').doc(uid).get()).data(), { id:uid }); }
+    const d = await pgLoad(s), st = d.stats, val = v=> v == null ? '—' : v + '%', name = s.fullName || s.name || 'Student';
+    const newest = d.rows.slice().reverse();
+    const card = r=> `<div class="pg-card"><div><b>${esc(r.title)}</b><small>${[r.subject, r.kind === 'Assignment' ? 'Assignment' : '', pgDay(r.at)].filter(Boolean).map(esc).join(' · ')}${r.tries > 1 ? ` · ${r.tries} attempts, best ${r.best}%` : ''}</small></div><div class="pg-mark"><b>${r.pct}%</b><small>${r.m}/${r.of}</small></div></div>`;
+    body.innerHTML = `<div class="pg-name">${esc(name)}<small>${[s.class && 'Class ' + s.class, s.school].filter(Boolean).map(esc).join(' · ')}</small></div>
+      <div class="pg-stats">${[['Average score', val(st.average)], ['Tests attempted', st.attempted], ['Highest score', val(st.highest)], ['Completion', val(st.completion), st.available ? `${st.got} of ${st.available} active tests` : '']].map(([k,v,n])=> `<div><b>${v}</b><span>${k}</span>${n ? `<small>${n}</small>` : ''}</div>`).join('')}</div>
+      <h3>Performance trend</h3>${pgChart(st.tests)}
+      ${st.subjects.length ? '<h3>Subjects</h3>' + st.subjects.map(u=> `<div class="pg-sub"><span>${esc(u.name)}</span><i><s style="width:${Math.min(100,u.pct)}%"></s></i><b>${u.pct}%</b></div>`).join('') : ''}
+      <h3>Learning activity</h3><div class="pg-card"><div><b>Watch time</b></div><b>${Math.round(s.watchMinutes || 0)} min</b></div>
+      <h3>Results</h3><div class="pg-list">${newest.slice(0,5).map(card).join('') || '<p class="pg-note">No results yet.</p>'}</div>
+      ${newest.length > 5 ? `<button class="btn btn-ghost pg-all">Show all ${newest.length}</button>` : ''}
+      <p class="pg-note">Test figures use the first attempt of each test.</p>
+      <div class="pg-actions"><button class="btn btn-primary" data-p="down">Download PDF</button><button class="btn btn-ghost" data-p="share">Share PDF</button></div><div class="pg-wa"></div>`;
+    body.addEventListener('click', async e=>{
+      const pt = e.target.closest('circle');
+      if(pt){ const r = st.tests.slice(-20)[+pt.dataset.i]; return void ($('.pg-tip', body).textContent = `${r.title}: ${r.m}/${r.of} (${r.pct}%), ${pgDay(r.at)}`); }
+      if(e.target.closest('.pg-all')){ $('.pg-list', body).innerHTML = newest.map(card).join(''); return e.target.remove(); }
+      const b = e.target.closest('[data-p]'); if(!b) return;
+      try{
+        const file = new File([pgPdf(s, d)], name.replace(/[^\p{L}\p{N}]+/gu, '_') + '_report.pdf', { type:'application/pdf' });
+        if(b.dataset.p === 'share' && navigator.canShare && navigator.canShare({ files:[file] })){
+          try{ await navigator.share({ files:[file], title:'Progress report' }); }catch(x){ if(x.name !== 'AbortError') throw x; }
+          return;
+        }
+        const a = el('<a></a>'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+        if(b.dataset.p === 'share') toast('This browser can’t share files. The PDF was downloaded; attach it in WhatsApp.');
+      }catch(x){ console.error(x); toast('Couldn’t make or share the PDF'); }
+    });
+    const phone = String(s.guardianPhone || s.phone || '').replace(/\D/g,'').slice(-10);
+    if(admin && phone.length === 10) $('.pg-wa', body).innerHTML = `<a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(`Atomic Minds: progress of ${name}. Average ${val(st.average)}, ${st.attempted} tests attempted, highest ${val(st.highest)}.`)}">Open ${s.guardianPhone ? 'guardian’s' : 'student’s'} WhatsApp chat (summary text)</a>`;
+  }catch(e){ console.error(e); body.innerHTML = '<div class="empty-state">Couldn’t load the report. Go back and try again.</div>'; }
+}
+document.addEventListener('click', e=>{ if(e.target.closest('[data-progress]')) openProgress(); });

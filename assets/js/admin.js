@@ -783,28 +783,6 @@ function askSheet(message, input){
   });
 }
 
-// Marks over time for one student, shareable with the guardian on WhatsApp.
-async function openProgress(s){
-  try{
-    const [res, subs, tests, asg] = await Promise.all([db.collection(COL.testResults).where('studentId','==',s.id).get(),
-      db.collection('submissions').where('studentId','==',s.id).get(), db.collection(COL.tests).get(), db.collection('assignments').get()]);
-    const names = q=> Object.fromEntries(q.docs.map(d=> [d.id, d.data().title])), tn = names(tests), an = {};
-    asg.forEach(d=> an[d.id] = d.data());
-    const rows = res.docs.map(d=> d.data()).map(r=> ({ t:tn[r.testId] || r.testTitle || 'Test', m:r.score, of:r.total, at:r.submittedAt }))
-      .concat(subs.docs.map(d=> d.data()).filter(x=> x.status === 'published' && an[x.assignmentId])
-        .map(x=> ({ t:an[x.assignmentId].title, m:x.marks, of:an[x.assignmentId].totalMarks, at:x.submittedAt })))
-      .sort((a,b)=> (tsToMs(b.at) || 0) - (tsToMs(a.at) || 0));
-    const day = r=> new Date(tsToMs(r.at) || 0).toLocaleDateString('en-IN', { day:'numeric', month:'short' });
-    const phone = String(s.guardianPhone || '').replace(/\D/g,'').slice(-10);
-    const text = `Atomic Minds: progress of ${s.fullName || s.name || 'your child'}\n` + rows.slice(0,15).map(r=> `${day(r)} - ${r.t}: ${r.m}/${r.of}`).join('\n');
-    const box = el(`<div class="overlay open"><div class="sheet"><div class="sheet-handle"></div><button class="sheet-close" aria-label="Close">✕</button><div style="clear:both"></div>
-      <div class="card-title">Progress</div>${rows.map(r=> `<div class="prog-row"><span>${esc(r.t)}<small>${day(r)}</small></span><b>${r.m}/${r.of}</b></div>`).join('') || '<div class="item-meta">No marks yet.</div>'}
-      ${rows.length && phone.length === 10 ? `<a class="btn btn-primary" style="display:block;text-align:center;text-decoration:none;margin-top:12px" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(text)}">Share with guardian on WhatsApp</a>` : ''}</div></div>`);
-    document.body.appendChild(box);
-    $('.sheet-close', box).addEventListener('click', ()=> box.remove());
-  }catch(e){ console.error(e); toast('Could not load progress'); }
-}
-
 function openStudentDetail(s){
   const overlay = el(`<div class="overlay open"><div class="sheet">
     <div class="sheet-handle"></div><button class="sheet-close" id="closeDetail" aria-label="Close">${icon('close')}</button><div style="clear:both"></div>

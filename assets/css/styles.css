@@ -967,3 +967,24 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .asg-view{display:flex;align-items:center;gap:4px;margin-right:auto}
 .asg-view button{width:34px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text)}
 .asg-view b{min-width:34px;text-align:center;font-size:12px}
+/* First placeholder line sits at the very top of page 1 */
+.asg-sheet .asg-page .asg-tag.first{margin-top:0}
+.asg-sheet .asg-page .asg-tag.first~.asg-line{margin-top:0}
+/* No bounce/stretch at the ends of the checking screen */
+.sheet.asg-sheet{overscroll-behavior:none}
+.asg-sheet .asg-files.zoomed{overscroll-behavior-x:contain}
+/* Academic performance dashboard */
+.pg-body h3{font-size:14px;margin:20px 0 8px}
+.pg-name{font-size:20px;font-weight:700}.pg-name small,.pg-card small{display:block;font-size:12px;font-weight:400;color:var(--text-dim)}
+.pg-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.pg-stats>div{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px}
+.pg-stats b{display:block;font-size:24px;color:var(--accent)}.pg-stats span,.pg-stats small{display:block;font-size:12px}.pg-stats small{color:var(--text-dim)}
+.pg-chart{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:6px}
+.pg-chart .g{stroke:var(--border)}.pg-chart text{font-size:9px;fill:var(--text-dim)}.pg-chart polyline{fill:none;stroke:var(--accent);stroke-width:2.5}.pg-chart circle{fill:var(--accent);cursor:pointer}
+.pg-note{font-size:12px;color:var(--text-dim);margin:6px 0}
+.pg-sub{display:grid;grid-template-columns:90px 1fr 42px;gap:8px;align-items:center;font-size:12px;margin-bottom:8px}
+.pg-sub i{height:9px;background:var(--surface-2);border-radius:5px;overflow:hidden}.pg-sub s{display:block;height:100%;background:var(--accent)}
+.pg-card{display:flex;justify-content:space-between;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:14px}
+.pg-mark{text-align:right;flex:none}
+.pg-actions{display:flex;gap:8px;margin-top:16px}.pg-actions button{flex:1}
+.pg-wa a{display:block;text-align:center;text-decoration:none;margin-top:8px}
