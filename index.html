@@ -1676,6 +1676,8 @@ function renderDashboardTab(container){
       // extra option here, since this is the one case where isolating
       // to just it is meaningfully different from picking a real batch.
       batchLine.textContent = '';
+      // last choice on this phone, saved per account; ignored below if that batch is no longer active
+      if(!STUDENT_SELECTED_BATCH_ID){ try{ STUDENT_SELECTED_BATCH_ID = localStorage.getItem('am-batch-' + CURRENT_USER.uid); }catch(e){} }
       const stillValid = active.some(e=> e.batchId === STUDENT_SELECTED_BATCH_ID) || STUDENT_SELECTED_BATCH_ID === GENERAL_BATCH_ID;
       if(!stillValid) STUDENT_SELECTED_BATCH_ID = active[0].batchId;
       renderBatchSelector(selectArea, active);
@@ -1968,6 +1970,7 @@ function renderBatchSelector(container, activeEnrollments){
   select.value = STUDENT_SELECTED_BATCH_ID;
   select.addEventListener('change', ()=>{
     STUDENT_SELECTED_BATCH_ID = select.value;
+    try{ localStorage.setItem('am-batch-' + CURRENT_USER.uid, select.value); }catch(e){}
     const label = select.selectedOptions[0] ? select.selectedOptions[0].textContent : '';
     toast('Now viewing: ' + label);
     homeEmit(); // repaint "What's Next" for the newly selected batch (client-side filter only)

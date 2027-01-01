@@ -1154,26 +1154,42 @@ const pgAvg = list=> list.length ? Math.round(list.reduce((n,x)=> n + x.pct, 0) 
 function pgBuild(attempts, legacy, subs, tests, asg){
   const by = {}, rows = [];
   legacy.forEach(r=>{ (by[r.testId] = by[r.testId] || []).push({ m:r.score, of:r.total, at:pgMs(r.submittedAt), n:0, title:r.testTitle }); });
-  attempts.filter(a=> a.status === 'completed').forEach(a=>{ (by[a.testId] = by[a.testId] || []).push({ m:a.score, of:a.total, at:pgMs(a.submittedAt || a.startedAt), n:a.attemptNumber || 1 }); });
+  attempts.filter(a=> a.status === 'completed').forEach(a=>{ (by[a.testId] = by[a.testId] || []).push({ m:a.score, of:a.total, at:pgMs(a.submittedAt || a.startedAt), n:a.attemptNumber || 1, c:a.correct, w:a.wrong }); });
   Object.keys(by).forEach(id=>{
     const l = by[id].filter(x=> x.m != null && +x.of > 0).sort((a,b)=> a.at - b.at || a.n - b.n);
     if(!l.length) return;
     const f = l[0], t = tests[id] || {};
-    rows.push({ id, kind:'Test', title:t.title || f.title || 'Test', subject:t.subject || '', m:+f.m, of:+f.of, pct:pgPct(f.m, f.of), at:f.at, tries:l.length, best:Math.max(...l.map(x=> pgPct(x.m, x.of))) });
+    rows.push({ id, kind:'Test', title:t.title || f.title || 'Test', subject:t.subject || '', m:+f.m, of:+f.of, pct:pgPct(f.m, f.of), at:f.at, batch:t.batchId, correct:f.c, wrong:f.w, practice:typeof testKind === 'function' && testKind(t) === 'practice', tries:l.length, best:Math.max(...l.map(x=> pgPct(x.m, x.of))) });
   });
   subs.filter(x=> x.status === 'published' && asg[x.assignmentId] && +asg[x.assignmentId].totalMarks > 0 && x.marks != null).forEach(x=>{
     const a = asg[x.assignmentId];
-    rows.push({ id:x.assignmentId, kind:'Assignment', title:a.title, subject:a.subject || '', m:+x.marks, of:+a.totalMarks, pct:pgPct(x.marks, a.totalMarks), at:pgMs(x.submittedAt), tries:1 });
+    rows.push({ id:x.assignmentId, kind:'Assignment', title:a.title, subject:a.subject || '', m:+x.marks, of:+a.totalMarks, pct:pgPct(x.marks, a.totalMarks), at:pgMs(x.submittedAt), batch:a.batchId, practice:a.mode === 'practice', tries:1 });
   });
-  return rows.sort((a,b)=> a.at - b.at);
+  return rows.filter(r=> !r.practice).sort((a,b)=> a.at - b.at); // Practice never counts
 }
-function pgStats(rows, available){
-  const tests = rows.filter(r=> r.kind === 'Test'), done = new Set(tests.map(r=> r.id)), subj = {};
+// Average, highest and completion cover MCQ tests and test assignments together.
+function pgStats(rows, available, submitted){
+  const subj = {}, done = new Set(rows.map(r=> r.id)).size ? new Set(rows.map(r=> r.id).concat(submitted)) : new Set(submitted);
   rows.forEach(r=>{ if(r.subject) (subj[r.subject] = subj[r.subject] || []).push(r); });
-  const got = available.filter(id=> done.has(id)).length;
-  return { tests, average:pgAvg(tests), highest:tests.length ? Math.max(...tests.map(r=> r.pct)) : null, attempted:tests.length,
+  const got = available.filter(id=> done.has(id)).length, marked = rows.filter(r=> r.correct != null && r.wrong != null);
+  const right = marked.reduce((n,r)=> n + r.correct, 0), tried = marked.reduce((n,r)=> n + r.correct + r.wrong, 0);
+  return { list:rows, average:pgAvg(rows), highest:rows.length ? Math.max(...rows.map(r=> r.pct)) : null,
+    attempted:rows.filter(r=> r.kind === 'Test').length, submitted:submitted.length, accuracy:tried ? pgPct(right, tried) : null,
     completion:available.length ? Math.round(got / available.length * 100) : null, got, available:available.length,
-    subjects:Object.keys(subj).map(k=> ({ name:k, pct:pgAvg(subj[k]), n:subj[k].length })).sort((a,b)=> b.pct - a.pct) };
+    subjects:Object.keys(subj).map(k=> ({ name:k, pct:pgAvg(subj[k]) })).sort((a,b)=> b.pct - a.pct) };
+}
+// Rank within one batch (admin only: students may not read each other's marks).
+async function pgPercentile(batch, me, mine){
+  const docs = q=> q.get().then(x=> x.docs.map(d=> Object.assign({ id:d.id }, d.data())));
+  const [t, a] = await Promise.all([docs(db.collection(COL.tests).where('batchId','==',batch)), docs(db.collection('assignments').where('batchId','==',batch))]);
+  const tests = Object.fromEntries(t.map(x=> [x.id, x])), asg = Object.fromEntries(a.map(x=> [x.id, x])), people = {};
+  const pull = async (col, field, ids, key)=>{
+    for(let i = 0; i < ids.length; i += 10)
+      (await docs(db.collection(col).where(field,'in',ids.slice(i, i+10)))).forEach(x=>{ const p = people[x.studentId] = people[x.studentId] || { a:[], r:[], s:[] }; p[key].push(x); });
+  };
+  await Promise.all([pull(COL.testAttempts,'testId',Object.keys(tests),'a'), pull(COL.testResults,'testId',Object.keys(tests),'r'), pull('submissions','assignmentId',Object.keys(asg),'s')]);
+  const others = Object.keys(people).filter(id=> id !== me).map(id=> pgAvg(pgBuild(people[id].a, people[id].r, people[id].s, tests, asg))).filter(v=> v != null);
+  return others.length && mine != null ? Math.round(others.filter(v=> v < mine).length / others.length * 100) : null;
 }
 async function pgLoad(s){
   const mine = c=> db.collection(c).where('studentId','==',s.id).get().then(q=> q.docs.map(d=> d.data()));
@@ -1183,20 +1199,39 @@ async function pgLoad(s){
     try{
       (await db.collection(COL.tests).where('batchId','==',e.batchId).where('active','==',true).get()).forEach(d=>{
         tests[d.id] = d.data();
-        if(!(typeof testKind === 'function' && testKind(d.data()) === 'practice')) available.push(d.id);
+        if(!(typeof testKind === 'function' && testKind(d.data()) === 'practice')) available.push({ id:d.id, batch:e.batchId });
+      });
+      (await db.collection('assignments').where('batchId','==',e.batchId).where('active','==',true).get()).forEach(d=>{
+        asg[d.id] = d.data();
+        if(d.data().mode !== 'practice') available.push({ id:d.id, batch:e.batchId });
       });
     }catch(x){ console.error(x); }
   }
   // names for older work that is no longer in the active lists; one a student may not read stays unnamed
   const fill = (ids, col, into)=> Promise.all([...new Set(ids)].filter(id=> id && !into[id]).map(id=> db.collection(col).doc(id).get().then(d=>{ if(d.exists) into[id] = d.data(); }).catch(()=>{})));
-  await Promise.all([fill(attempts.concat(legacy).map(x=> x.testId), COL.tests, tests), fill(subs.filter(x=> x.status === 'published').map(x=> x.assignmentId), 'assignments', asg)]);
+  await Promise.all([fill(attempts.concat(legacy).map(x=> x.testId), COL.tests, tests), fill(subs.map(x=> x.assignmentId), 'assignments', asg)]);
   const rows = pgBuild(attempts, legacy, subs, tests, asg);
-  return { rows, stats:pgStats(rows, available) };
+  const sent = subs.filter(x=> x.status !== 'writing' && asg[x.assignmentId] && asg[x.assignmentId].mode !== 'practice').map(x=> x.assignmentId);
+  const names = {};
+  await fill(enrolled.map(e=> e.batchId).concat(rows.map(r=> r.batch)), COL.batches || 'batches', names);
+  const batches = Object.keys(names).map(id=> ({ id, name:names[id].name || 'Batch', active:enrolled.some(e=> e.batchId === id && e.status === 'active') }));
+  // one class/batch, or '' for everything
+  const view = b=> { const list = rows.filter(r=> !b || r.batch === b);
+    return { rows:list, batch:(batches.find(x=> x.id === b) || {}).name || 'All classes',
+      stats:pgStats(list, available.filter(x=> !b || x.batch === b).map(x=> x.id), sent.filter(id=> !b || asg[id].batchId === b)) }; };
+  return { batches, view };
 }
+function pgDates(l){ return l.length > 2 ? [0, Math.floor((l.length-1)/2), l.length-1] : l.map((_,i)=> i); }
 function pgChart(list){
-  if(!list.length) return '<p class="pg-note">No test marks yet.</p>';
-  const l = list.slice(-20), x = i=> l.length === 1 ? 170 : 34 + i * 296 / (l.length-1), y = v=> 130 - Math.max(0, Math.min(100, v)) * 1.15;
-  return `<svg viewBox="0 0 340 150" class="pg-chart">${[0,50,100].map(v=> `<path d="M30 ${y(v)}H334" class="g"/><text x="2" y="${y(v)+4}">${v}%</text>`).join('')}<polyline points="${l.map((r,i)=> x(i)+','+y(r.pct)).join(' ')}"/>${l.map((r,i)=> `<circle cx="${x(i)}" cy="${y(r.pct)}" r="5" data-i="${i}"/>`).join('')}<text x="34" y="147">${pgDay(l[0].at)}</text><text x="334" y="147" text-anchor="end">${pgDay(l[l.length-1].at)}</text></svg><p class="pg-note pg-tip">Tap a point to see the test.${list.length > 20 ? ' Last 20 shown.' : ''}</p>`;
+  if(!list.length) return '<p class="pg-note">No marks yet.</p>';
+  const l = list.slice(-20), x = i=> l.length === 1 ? 190 : 48 + i * 280 / (l.length-1), y = v=> 130 - Math.max(0, Math.min(100, v)) * 1.15;
+  return `<svg viewBox="0 0 340 168" class="pg-chart"><text transform="translate(9 112) rotate(-90)">Marks (%)</text>${[0,25,50,75,100].map(v=> `<path d="M42 ${y(v)}H334" class="g"/><text x="38" y="${y(v)+3}" text-anchor="end">${v}</text>`).join('')}<polyline points="${l.map((r,i)=> x(i)+','+y(r.pct)).join(' ')}"/>${l.map((r,i)=> `<circle cx="${x(i)}" cy="${y(r.pct)}" r="4.5" data-i="${i}"/>`).join('')}${pgDates(l).map((i,n,a)=> `<text x="${x(i)}" y="145" text-anchor="${a.length === 1 ? 'middle' : n === 0 ? 'start' : n === a.length-1 ? 'end' : 'middle'}">${pgDay(l[i].at)}</text>`).join('')}<text x="188" y="162" text-anchor="middle">Date (${pgDay(l[0].at)} to ${pgDay(l[l.length-1].at)})</text></svg><p class="pg-note pg-tip">Tap a point to see the test.${list.length > 20 ? ' Last 20 shown.' : ''}</p>`;
+}
+const PG_NOTE = 'Practice work is not counted. MCQ tests count their first attempt. Accuracy is for MCQ answers.';
+function pgCards(d){
+  const st = d.stats, v = x=> x == null ? '—' : x + '%';
+  return [['Average marks', v(st.average)], ['Highest marks', v(st.highest)], ['Completion', v(st.completion)], ['Accuracy', v(st.accuracy)],
+    ['MCQ tests attempted', st.attempted], ['Assignments submitted (Tests)', st.submitted]].concat(d.percentile != null ? [['Percentile in batch', String(d.percentile)]] : []);
 }
 // The PDF is drawn on A4 canvases and wrapped with the app's own image-to-PDF writer.
 function pgPdf(s, d){
@@ -1209,26 +1244,30 @@ function pgPdf(s, d){
   const st = d.stats, val = v=> v == null ? '—' : v + '%';
   add(); text('Atomic Minds', 80, 52, P, true); y += 50; text('Academic Performance Report', 80, 32, '#6b5ca5');
   y += 70; text(s.fullName || s.name || 'Student', 80, 40, '#111', true); y += 44;
-  text([s.class && 'Class ' + s.class, s.school, 'Generated ' + pgDay(Date.now())].filter(Boolean).join('  ·  '), 80, 26, '#555', false, 1080);
+  text([d.batch, s.class && 'Class ' + s.class, s.school, 'Generated ' + pgDay(Date.now())].filter(Boolean).join('  ·  '), 80, 26, '#555', false, 1080);
   y += 100;
-  [['Average', val(st.average)], ['Tests attempted', st.attempted], ['Highest', val(st.highest)], ['Completion', val(st.completion)]].forEach(([k,v],i)=>{
-    const x = 80 + i*275; g.fillStyle = '#f1edfd'; g.fillRect(x, y-60, 255, 140); text(v, x+20, 48, P, true); y += 50; text(k, x+20, 24, '#555'); y -= 50;
+  pgCards(d).forEach(([k,v],i)=>{
+    if(i === 4) y += 160;
+    const x = 80 + (i%4)*275; g.fillStyle = '#f1edfd'; g.fillRect(x, y-60, 255, 140); text(v, x+16, 48, P, true); y += 50; text(k, x+10, 16.5, '#555', false, 244); y -= 50;
   });
-  y += 100;
-  if(st.tests.length > 1){
-    head('Test performance over time'); const l = st.tests.slice(-20), top = y;
-    [0,50,100].forEach(v=>{ y = top + 300 - v*3; text(v + '%', 80, 22, '#777'); g.fillStyle = '#ddd'; g.fillRect(160, y, 1000, 2); });
-    g.strokeStyle = P; g.lineWidth = 5; g.beginPath(); l.forEach((r,i)=> g[i ? 'lineTo' : 'moveTo'](160 + i*1000/(l.length-1), top + 300 - Math.min(100, r.pct)*3)); g.stroke();
-    y = top + 340;
+  y += 140;
+  if(st.list.length){
+    head('Marks over time'); const l = st.list.slice(-20), top = y, X = i=> l.length === 1 ? 660 : 200 + i*960/(l.length-1);
+    [0,25,50,75,100].forEach(v=>{ y = top + 300 - v*3 + 8; text(v, 130, 22, '#555'); g.fillStyle = '#ddd'; g.fillRect(180, y-8, 1000, 2); });
+    g.save(); g.translate(105, top + 220); g.rotate(-Math.PI/2); y = 0; text('Marks (%)', 0, 24, '#222', true); g.restore();
+    g.strokeStyle = P; g.lineWidth = 5; g.beginPath(); l.forEach((r,i)=> g[i ? 'lineTo' : 'moveTo'](X(i), top + 300 - Math.min(100, r.pct)*3)); g.stroke();
+    l.forEach((r,i)=>{ g.fillStyle = P; g.beginPath(); g.arc(X(i), top + 300 - Math.min(100, r.pct)*3, 8, 0, 7); g.fill(); });
+    y = top + 340; pgDates(l).forEach(i=> text(pgDay(l[i].at), Math.min(1060, X(i)-60), 22, '#555'));
+    y += 44; text(`Date (${pgDay(l[0].at)} to ${pgDay(l[l.length-1].at)})`, 480, 24, '#222', true); y += 20;
   }
   if(st.subjects.length){
-    head('Subject-wise average');
+    head('Subject wise Average Marks %');
     st.subjects.forEach(u=>{ room(50); text(u.name, 80, 26, '#222', false, 300); g.fillStyle = '#eee'; g.fillRect(400, y-22, 640, 24); g.fillStyle = P; g.fillRect(400, y-22, 6.4*Math.min(100, u.pct), 24); text(u.pct + '%', 1065, 26, '#222', true); y += 50; });
   }
   head(`Watch time: ${Math.round(s.watchMinutes || 0)} minutes`);
   head('Complete result history');
   d.rows.slice().reverse().forEach(r=>{ room(50); text(pgDay(r.at), 80, 23, '#555'); text(r.title + (r.kind === 'Assignment' ? ' (assignment)' : ''), 240, 25, '#222', false, 550); text(r.subject, 810, 23, '#555', false, 160); text(`${r.m}/${r.of}`, 985, 25, '#222', true); text(r.pct + '%', 1090, 25, P, true); y += 46; });
-  room(60); y += 30; text('Test figures use the first attempt of each test.', 80, 22, '#777');
+  room(60); y += 30; text(PG_NOTE, 80, 20, '#777', false, 1080);
   return asgPdf(pages.map(p=> p.toDataURL('image/jpeg', 0.9)));
 }
 async function openProgress(student){
@@ -1242,30 +1281,37 @@ async function openProgress(student){
     // a student can only ever load the signed-in account; the Firestore rules enforce the same
     let s = student;
     if(!admin){ const uid = firebase.auth().currentUser.uid; s = Object.assign({}, (await db.collection('students').doc(uid).get()).data(), { id:uid }); }
-    const d = await pgLoad(s), st = d.stats, val = v=> v == null ? '—' : v + '%', name = s.fullName || s.name || 'Student';
-    const newest = d.rows.slice().reverse();
+    const data = await pgLoad(s), val = v=> v == null ? '—' : v + '%', name = s.fullName || s.name || 'Student';
+    let scope = (data.batches.find(b=> b.active) || {}).id || '', d, st, newest, turn = 0;
     const card = r=> `<div class="pg-card"><div><b>${esc(r.title)}</b><small>${[r.subject, r.kind === 'Assignment' ? 'Assignment' : '', pgDay(r.at)].filter(Boolean).map(esc).join(' · ')}${r.tries > 1 ? ` · ${r.tries} attempts, best ${r.best}%` : ''}</small></div><div class="pg-mark"><b>${r.pct}%</b><small>${r.m}/${r.of}</small></div></div>`;
-    body.innerHTML = `<div class="pg-name">${esc(name)}<small>${[s.class && 'Class ' + s.class, s.school].filter(Boolean).map(esc).join(' · ')}</small></div>
-      <div class="pg-stats">${[['Average score', val(st.average)], ['Tests attempted', st.attempted], ['Highest score', val(st.highest)], ['Completion', val(st.completion), st.available ? `${st.got} of ${st.available} active tests` : '']].map(([k,v,n])=> `<div><b>${v}</b><span>${k}</span>${n ? `<small>${n}</small>` : ''}</div>`).join('')}</div>
-      <h3>Performance trend</h3>${pgChart(st.tests)}
-      ${st.subjects.length ? '<h3>Subjects</h3>' + st.subjects.map(u=> `<div class="pg-sub"><span>${esc(u.name)}</span><i><s style="width:${Math.min(100,u.pct)}%"></s></i><b>${u.pct}%</b></div>`).join('') : ''}
+    const draw = async ()=>{
+    const mine = ++turn;
+    d = data.view(scope); st = d.stats; newest = d.rows.slice().reverse();
+    if(admin && scope){ body.innerHTML = '<div class="spinner"></div>'; try{ d.percentile = await pgPercentile(scope, s.id, st.average); }catch(x){ console.error(x); } if(mine !== turn) return; }
+    body.innerHTML = `<select class="pg-scope" aria-label="Class or batch">${data.batches.map(b=> `<option value="${esc(b.id)}"${b.id === scope ? ' selected' : ''}>${esc(b.name)}${b.active ? '' : ' (past)'}</option>`).join('')}<option value=""${scope ? '' : ' selected'}>All classes</option></select><div class="pg-name">${esc(name)}<small>${[s.class && 'Class ' + s.class, s.school].filter(Boolean).map(esc).join(' · ')}</small></div>
+      <div class="pg-stats">${pgCards(d).map(([k,v])=> `<div><b>${v}</b><span>${k}</span>${k === 'Completion' && st.available ? `<small>${st.got} of ${st.available} active tests and assignments</small>` : ''}</div>`).join('')}</div>
+      <h3>Marks over time</h3>${pgChart(st.list)}
+      ${st.subjects.length ? '<h3>Subject wise Average Marks %</h3>' + st.subjects.map(u=> `<div class="pg-sub"><span>${esc(u.name)}</span><i><s style="width:${Math.min(100,u.pct)}%"></s></i><b>${u.pct}%</b></div>`).join('') : ''}
       <h3>Learning activity</h3><div class="pg-card"><div><b>Watch time</b></div><b>${Math.round(s.watchMinutes || 0)} min</b></div>
       <h3>Results</h3><div class="pg-list">${newest.slice(0,5).map(card).join('') || '<p class="pg-note">No results yet.</p>'}</div>
       ${newest.length > 5 ? `<button class="btn btn-ghost pg-all">Show all ${newest.length}</button>` : ''}
-      <p class="pg-note">Test figures use the first attempt of each test.</p>
+      <p class="pg-note">${PG_NOTE}</p>
       <div class="pg-actions"><button class="btn btn-primary" data-p="down">Download PDF</button></div>`;
+    const phone = String(s.guardianPhone || s.phone || '').replace(/\D/g,'').slice(-10);
+    if(admin && phone.length === 10) $('.pg-actions', body).insertAdjacentHTML('beforeend', `<a class="btn btn-ghost" aria-label="Open ${s.guardianPhone ? 'guardian’s' : 'student’s'} WhatsApp chat" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(`Atomic Minds: progress of ${name}. ${d.batch}: average ${val(st.average)}, ${st.attempted} MCQ tests, highest ${val(st.highest)}.`)}">WhatsApp</a>`);
+    };
+    body.addEventListener('change', e=>{ if(e.target.matches('.pg-scope')){ scope = e.target.value; draw(); } });
+    await draw();
     body.addEventListener('click', async e=>{
       const pt = e.target.closest('circle');
-      if(pt){ const r = st.tests.slice(-20)[+pt.dataset.i]; return void ($('.pg-tip', body).textContent = `${r.title}: ${r.m}/${r.of} (${r.pct}%), ${pgDay(r.at)}`); }
+      if(pt){ const r = st.list.slice(-20)[+pt.dataset.i]; return void ($('.pg-tip', body).textContent = `${r.title}: ${r.m}/${r.of} (${r.pct}%), ${pgDay(r.at)}`); }
       if(e.target.closest('.pg-all')){ $('.pg-list', body).innerHTML = newest.map(card).join(''); return e.target.remove(); }
       const b = e.target.closest('[data-p]'); if(!b) return;
       try{
-        const file = new File([pgPdf(s, d)], name.replace(/[^\p{L}\p{N}]+/gu, '_') + '_report.pdf', { type:'application/pdf' });
+        const file = new File([pgPdf(s, d)], name.replace(/[^\p{L}\p{N}]+/gu, '_') + '_' + d.batch.replace(/[^\p{L}\p{N}]+/gu, '_') + '_report.pdf', { type:'application/pdf' });
         const a = el('<a></a>'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
       }catch(x){ console.error(x); toast('Couldn’t make or share the PDF'); }
     });
-    const phone = String(s.guardianPhone || s.phone || '').replace(/\D/g,'').slice(-10);
-    if(admin && phone.length === 10) $('.pg-actions', body).insertAdjacentHTML('beforeend', `<a class="btn btn-ghost" aria-label="Open ${s.guardianPhone ? 'guardian’s' : 'student’s'} WhatsApp chat" target="_blank" rel="noopener" href="https://wa.me/91${phone}?text=${encodeURIComponent(`Atomic Minds: progress of ${name}. Average ${val(st.average)}, ${st.attempted} tests attempted, highest ${val(st.highest)}.`)}">WhatsApp</a>`);
   }catch(e){ console.error(e); body.innerHTML = '<div class="empty-state">Couldn’t load the report. Go back and try again.</div>'; }
 }
 document.addEventListener('click', e=>{ if(e.target.closest('[data-progress]')) openProgress(); });
