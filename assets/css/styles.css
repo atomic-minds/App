@@ -937,3 +937,33 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .asg-crop i:nth-child(1){left:0;top:0}.asg-crop i:nth-child(2){right:0;top:0}.asg-crop i:nth-child(3){left:0;bottom:0}.asg-crop i:nth-child(4){right:0;bottom:0}
 .asg-ed-tools{display:flex;gap:6px}.asg-ed-tools button{flex:1;min-height:44px;margin:0}
 .asg-ed [hidden]{display:none!important}
+/* Q tags sit in a gutter left of the page, so they never cover the student's own question numbers.
+   The margin shrinks the whole page box, so line and ink positions (relative to that box) do not move. */
+.asg-sheet .asg-page{margin-left:56px;overflow:visible}
+.asg-sheet .asg-page .asg-tag{left:-56px;width:54px;padding:2px 0;margin-top:-12px;text-align:center}
+.asg-sheet .asg-page select.asg-tag{padding:2px}
+/* Results cards: same title size as the Published list */
+.card.asg-res .asg-title{font-size:15px}
+/* Evaluation screen: one-row tool strip */
+.asg-sheet .asg-tools .tab-filter{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;margin-bottom:6px}
+.asg-sheet .asg-tools .tab-filter button{min-width:0;width:100%;min-height:38px;padding:0;margin:0;font-size:10.5px;border-radius:10px}
+.asg-sheet .asg-tools .asg-search{min-height:38px;margin:0 0 4px}
+/* Answer-start lines: thin, small handles kept to the right, with a larger invisible touch area */
+.asg-sheet .asg-line{height:1.5px;margin-top:-1px}
+.asg-sheet .asg-line button{top:-10px;height:21px;min-height:0;width:30px;padding:0;font-size:12px;line-height:21px;border-radius:7px}
+.asg-sheet .asg-line button::before{content:"";position:absolute;inset:-9px -4px}
+.asg-sheet .asg-line .grip{left:auto;right:36px}
+.asg-sheet .asg-line .x{right:0}
+.asg-sheet .asg-page select.asg-tag,.asg-sheet .asg-page span.asg-tag{font-size:11px;min-height:0;height:24px}
+/* Zoom */
+.asg-sheet .asg-files.zoomed{overflow-x:auto}
+.asg-sheet .asg-files.zoomed .asg-page{width:calc((100% - 56px)*var(--z,1))}
+.asg-sheet .asg-files.zoomed .asg-page[data-tool="scroll"]{touch-action:pan-x pan-y}
+/* Slim bottom bar: page, zoom, then Marks and AI check */
+.asg-sheet .asg-panel>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;font-size:13px;list-style:none}
+.asg-sheet .asg-panel>summary::-webkit-details-marker{display:none}
+.asg-sheet .asg-panel>summary::after{content:"▴";color:var(--accent)}
+.asg-sheet .asg-panel[open]>summary::after{content:"▾"}
+.asg-view{display:flex;align-items:center;gap:4px;margin-right:auto}
+.asg-view button{width:34px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text)}
+.asg-view b{min-width:34px;text-align:center;font-size:12px}

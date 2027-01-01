@@ -312,7 +312,7 @@ function openCopy(a, sub, key, admin, done){
       const ext = f.type === 'application/pdf' ? 'pdf' : f.type.split('/')[1];
       $('.asg-down', box).appendChild(el(`<a class="btn-sm btn-ghost" download="${esc(a.title)}_${i+1}.${ext}" href="data:${f.type};base64,${f.data}">Download ${ext === 'pdf' ? 'PDF' : 'page ' + (i+1)}</a>`));
     });
-    return asgShowFiles(holder, o.files).then(()=> asgAnnotate(box, a, sub, key, !!admin)).then(x=>{ marks = x; if(save) save.disabled = !ok; });
+    return asgShowFiles(holder, o.files).then(()=> asgAnnotate(box, a, sub, key, !!admin)).then(x=>{ marks = x; if(save) save.disabled = !ok; if(admin) asgViewBar(box); });
   }).catch(e=>{ console.error(e); holder.textContent = 'Couldn’t load the copy: ' + e.message; });
   if(admin) asgAiPanel(box, a, key);
   // publishing goes only through the preview, so the student gets exactly the PDF that was approved
@@ -329,6 +329,35 @@ function openCopy(a, sub, key, admin, done){
     asgPreviewPdf(box, a, sub, admin, publish).catch(x=>{ console.error(x); toast('Couldn’t make the PDF'); }).then(()=>{ b.disabled = false; });
   });
 
+}
+
+// Zoom and page buttons live in the "Marks and AI check" summary, so one slim bar holds everything.
+function asgViewBar(box){
+  const sheet = $('.asg-sheet', box), files = $('.asg-files', box), sum = $('.asg-panel>summary', box), pages = $all('.asg-page', files);
+  if(!sum || !pages.length || $('.asg-view', sum)) return;
+  const view = el('<span class="asg-view"><button type="button" data-v="prev" aria-label="Previous page">‹</button><b></b><button type="button" data-v="next" aria-label="Next page">›</button><button type="button" data-v="zoom" aria-label="Zoom">1×</button></span>');
+  sum.prepend(view);
+  const top = p=> p.getBoundingClientRect().top - sheet.getBoundingClientRect().top - $('.asg-tools', box).offsetHeight;
+  // the page that has reached the upper part of the screen; at the very end, the last page
+  const current = ()=> sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 2 ? pages.length-1 : pages.reduce((at,p,i)=> top(p) <= sheet.clientHeight*0.35 ? i : at, 0);
+  const label = ()=>{ $('b', view).textContent = `${current()+1}/${pages.length}`; };
+  let zoom = 1;
+  view.addEventListener('click', e=>{
+    e.preventDefault(); // a tap here must not open or close the panel
+    const b = e.target.closest('[data-v]'); if(!b) return;
+    const at = current();
+    if(b.dataset.v === 'zoom'){
+      zoom = zoom === 1 ? 1.5 : zoom === 1.5 ? 2 : 1;
+      b.textContent = zoom + '×'; files.style.setProperty('--z', zoom); files.classList.toggle('zoomed', zoom > 1);
+      sheet.scrollTop += top(pages[at]);
+    } else {
+      const to = Math.max(0, Math.min(pages.length-1, at + (b.dataset.v === 'next' ? 1 : -1)));
+      sheet.scrollTop += top(pages[to]);
+    }
+    label();
+  });
+  sheet.addEventListener('scroll', label, { passive:true });
+  label();
 }
 
 // ---------- answer lines and red pen (positions only; the file is never changed) ----------
@@ -543,7 +572,7 @@ function asgAnnotate(box, a, sub, key, admin){
       if(c && a.questionCount){
         const have = new Set(state.lines.map(l=> l.q));
         const miss = Array.from({length:a.questionCount}, (_,i)=> i+1).filter(n=> !have.has(n));
-        c.textContent = miss.length ? 'Not attempted: ' + miss.map(n=>'Q'+n).join(', ') : 'All questions marked';
+        c.textContent = miss.length === a.questionCount ? 'No answers marked yet' : miss.length ? 'Not attempted: ' + miss.map(n=>'Q'+n).join(', ') : 'All questions marked';
       }
     }
     if(admin){
@@ -555,10 +584,12 @@ function asgAnnotate(box, a, sub, key, admin){
         tool = b.dataset.k; $all('button', tools).forEach(x=> x.classList.toggle('active', x === b)); paint();
       });
     } else if(editLines){
+      const top = $('.asg-q', box); // not waiting yet: the student still has this step
+      if(sub.status !== 'published' && top) top.textContent = 'One more step: mark where each answer starts, then tap Done.';
       tools.innerHTML = '<div class="asg-q">Swipe sideways between two answers to draw a line. Then pick the question number of each part.\n<b class="asg-count"></b></div>';
       foot.innerHTML = `<button class="btn btn-primary">Done</button>${sub.sirLines ? '' : '<button class="btn-sm btn-ghost">I can’t, Sir will do it</button>'}`;
       const [ok, sir] = $all('button', foot);
-      const save = data=> db.collection('submissions').doc(key).update(data).then(()=>{ box.remove(); toast('Saved'); }).catch(()=> toast('Couldn’t save'));
+      const save = data=> db.collection('submissions').doc(key).update(data).then(()=>{ box.remove(); toast('Saved. Waiting to be checked'); }).catch(()=> toast('Couldn’t save'));
       ok.addEventListener('click', ()=>{
         if(state.lines.some(l=> !l.q)) return toast('Pick every Q number');
         save({ lines:state.lines, linesDone:true });
@@ -1021,14 +1052,14 @@ function asgPdf(jpegs){
 }
 const asgBase64 = blob=> new Promise((ok, no)=>{ const f = new FileReader(); f.onload = ()=> ok(f.result.split(',')[1]); f.onerror = no; f.readAsDataURL(blob); });
 async function asgReportLinks(card, key, a){
-  const host = el('<div><div class="asg-actions"></div><div class="asg-files"><div class="spinner"></div></div></div>');
+  const host = el('<div><div class="asg-files"><div class="spinner"></div></div><div class="asg-actions"></div></div>');
   card.after(host);
-  const pages = host.lastChild;
+  const pages = host.firstChild; // Download sits below the checked copy
   try{
     const data = (await asgCall({ action:'getreport', key })).data;
     if(a.allowPdfDownload){
       const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), c=> c.charCodeAt(0))], { type:'application/pdf' }));
-      host.firstChild.innerHTML = `<a class="btn btn-primary" download="${esc(a.title)}_evaluated.pdf" href="${url}">Download</a>`;
+      host.lastChild.innerHTML = `<a class="btn btn-primary" download="${esc(a.title)}_evaluated.pdf" href="${url}">Download</a>`;
     }
     pages.textContent = '';
     await asgShowFiles(pages, [{ type:'application/pdf', data }]);
