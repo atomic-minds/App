@@ -40,6 +40,24 @@ async function asgCall(body){
     throw asgError('No reply from the server. Check whether it was done before trying again', true);
   }finally{ clearTimeout(timer); if(done) done(); }
 }
+// The AI reply can be lost, or an earlier tap can still be running: ask for the saved result. This never starts a new check.
+async function asgAwaitAi(key, pages, tags, box, lost){
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([pages, tags || ''])));
+  const sig = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+  const until = Date.now() + 7 * 60000;
+  let none = 0;
+  do{
+    await new Promise(r=> setTimeout(r, 20000));
+    if(!box.isConnected) throw lost;
+    try{
+      const o = await asgCall({ action:'airesult', key, sig });
+      if(o.result) return o.result;
+      none = o.running ? 0 : none + 1;
+    }catch(e){ if(e.message === 'bad action') throw lost; console.error(e); } // offline for a moment: keep asking
+    if(none >= 2) throw asgError('The check did not finish on the server. Tap AI check to try again', false);
+  }while(Date.now() < until);
+  throw asgError('Still no result. Try AI check again in a few minutes', true);
+}
 // Answer lines are written by the student and drawn in the admin's page, so only plain numbers are let through.
 function asgCleanLines(list){
   return (Array.isArray(list) ? list : []).filter(l=> l && typeof l === 'object').map(l=>{
@@ -698,7 +716,15 @@ function asgAiPanel(box, a, key){
       const text = scheme.value.trim();
       if(text !== saved){ await doc.set({ text }); saved = text; }
       if(!box.asg) throw new Error('wait for the copy to load');
-      const r = (await asgCall({ action:'aicheck', key, pages: box.asg.pictures(), tags: box.asg.tags() })).result;
+      const pages = box.asg.pictures(), tags = box.asg.tags();
+      let r;
+      try{ r = (await asgCall({ action:'aicheck', key, pages, tags })).result; }
+      catch(e){
+        if(!e.unknown && !/already being checked/.test(e.message)) throw e;
+        out.innerHTML = '<p>Still waiting for the result. Keep this copy open.</p>';
+        r = await asgAwaitAi(key, pages, tags, box, e);
+        out.innerHTML = '';
+      }
       const placed = box.asg.addAi(r.marks || []);
       const total = Math.min(a.totalMarks, r.questions.reduce((n,q)=> n + (+q.marks || 0), 0));
       box.aiQuestions = asgMergeReport(box.aiQuestions || [], r.questions || []);
