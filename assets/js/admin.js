@@ -70,7 +70,8 @@ function renderAdminHome(container){
       <div class="hw-sub">${BRAND.name} control panel</div>
     </div>
   `));
-  db.collection('submissions').where('status','==','submitted').get().then(q=>{
+  db.collection('submissions').where('status','==','submitted').get().then(all=>{
+    const q = { size: all.docs.filter(d=> d.data().stage !== 'checking').length }; // saved drafts are already checked
     const tile = $('[data-t="assignments"]', container);
     if(tile && q.size) tile.appendChild(el(`<span class="badge badge-paid">${q.size} to check</span>`));
   }).catch(e=> console.error(e));
@@ -4656,12 +4657,12 @@ async function renderAsgList(body, results){
     }
   }
   const dropSubs = async keys=>{ for(const k of keys){ await subsCol.doc(k).collection('private').doc('draft').delete(); await subsCol.doc(k).delete(); } };
-  const kind = x=> x.status === 'published' ? 'done' : x.status === 'writing' ? 'writing' : x.sirLines && !x.linesDone ? 'lines' : 'check';
+  const kind = x=> x.status === 'published' ? 'done' : x.status === 'writing' ? 'writing' : x.stage === 'checking' ? 'checked' : x.sirLines && !x.linesDone ? 'lines' : 'check';
   function studentRow(a, x){
     const r = { a, x, n: names[x.studentId] || 'Student' };
     const card = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(r.n)}</div>
-      <div class="asg-counts"><span class="badge ${x.status==='published'?'badge-free':'badge-paid'}">${x.status==='published' ? x.marks + '/' + a.totalMarks : { writing: x.reupload ? (x.reopenedAt ? 'Re-upload started' : 'Re-upload requested') : 'Not submitted', lines:'Lines needed', check:'To check' }[kind(x)]}</span></div></div>
-      <button class="btn-sm btn-ghost asg-go">Open</button><button class="btn-sm btn-danger asg-go" aria-label="Delete">${icon('trash',16)}</button></div>`);
+      <div class="asg-counts"><span class="badge ${x.status==='published'?'badge-free':'badge-paid'}">${x.status==='published' ? x.marks + '/' + a.totalMarks : { writing: x.reupload ? (x.reopenedAt ? 'Re-upload started' : 'Re-upload requested') : 'Not submitted', lines:'Lines needed', check:'To check', checked:'Checked' }[kind(x)]}</span></div></div>
+      <button class="btn-sm btn-ghost asg-mini">Open</button><button class="btn-sm btn-danger asg-mini" aria-label="Delete">${icon('trash',16)}</button></div>`);
     const [open, del] = $all('button', card);
         if(r.x.status === 'writing'){
           const ends = asgEnds(r.a, r.x), late = ends && Date.now() > ends.upload;
@@ -4679,7 +4680,7 @@ async function renderAsgList(body, results){
           });
         } else open.addEventListener('click', ()=> openCopy(r.a, r.x, r.x.key, r.n, reload));
         del.addEventListener('click', ()=> remove([r.x.key], ()=> dropSubs([r.x.key])));
-    const extra = (label, run)=>{ const b = el(`<button class="btn-sm btn-ghost asg-go" type="button">${label}</button>`); b.addEventListener('click', run); del.before(b); };
+    const extra = (label, run)=>{ const b = el(`<button class="btn-sm btn-ghost asg-mini" type="button">${label}</button>`); b.addEventListener('click', run); del.before(b); };
     if(x.status === 'submitted') extra('Re-upload', ()=> askReupload(a, x));
     if(x.status === 'writing') extra('Remind', ()=> remind(a, x.studentId));
     if(x.status === 'writing' && x.reupload && !x.reopenedAt) open.hidden = true;
@@ -4709,7 +4710,7 @@ async function renderAsgList(body, results){
     drawScreen = ()=>{
       const all = subs.filter(x=> x.assignmentId === a.id), q = find2.value.trim().toLowerCase();
       const missing = people.filter(p=> a.batchId !== GENERAL_BATCH_ID && joined.some(e=> e.studentId === p.id && e.batchId === a.batchId) && !all.some(x=> x.studentId === p.id));
-      const sets = { all:['All', all], check:['To check', all.filter(x=> kind(x) === 'check')], lines:['Lines', all.filter(x=> kind(x) === 'lines')],
+      const sets = { all:['All', all], check:['To check', all.filter(x=> kind(x) === 'check')], checked:['Checked', all.filter(x=> kind(x) === 'checked')], lines:['Lines', all.filter(x=> kind(x) === 'lines')],
         done:['Published', all.filter(x=> kind(x) === 'done')], writing:['Not submitted', all.filter(x=> kind(x) === 'writing')], missing:['Not started', missing] };
       chips.innerHTML = Object.keys(sets).map(k=> `<button type="button" data-k="${k}" class="btn-sm btn-ghost${k === pick ? ' on' : ''}">${sets[k][0]} ${sets[k][1].length}</button>`).join('');
       box.innerHTML = '';
@@ -4727,7 +4728,7 @@ async function renderAsgList(body, results){
       }
       found.forEach(x=>{
         if(pick !== 'missing') return box.appendChild(studentRow(a, x));
-        const row = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(x.fullName || 'Student')}</div></div><button class="btn-sm btn-ghost asg-go" type="button">Remind</button></div>`);
+        const row = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(x.fullName || 'Student')}</div></div><button class="btn-sm btn-ghost asg-mini" type="button">Remind</button></div>`);
         $('button', row).addEventListener('click', e=>{ e.target.disabled = true; remind(a, x.id); });
         box.appendChild(row);
       });
@@ -4749,14 +4750,14 @@ async function renderAsgList(body, results){
     list.innerHTML = '';
     if(results){
       shown = asg.filter(x=> (!v[0] || x.batchId === v[0]) && (!v[1] || normalizeSubjectKey(x.subject) === v[1]) && x.title.toLowerCase().includes(q)
-        && (!v[2] || subs.some(y=> y.assignmentId === x.id && y.status === 'submitted')));
+        && (!v[2] || subs.some(y=> y.assignmentId === x.id && (kind(y) === 'check' || kind(y) === 'lines'))));
       shown.forEach(x=>{
-        const n = { check:0, lines:0, done:0 };
+        const n = { check:0, checked:0, lines:0, done:0 };
         subs.filter(y=> y.assignmentId === x.id).forEach(y=>{ const k = kind(y); if(k in n) n[k]++; });
         const card = el(`<div class="card asg-res"><div class="asg-res-text"><div class="asg-title">${esc(x.title)}</div>
           <div class="item-meta">${[x.subject, batches[x.batchId], x.createdAt ? fmtDMY(x.createdAt) : ''].filter(Boolean).map(esc).join(' · ')}</div>
-          <div class="asg-counts">${n.check ? `<b>${n.check} to check</b>` : ''}${n.lines ? `<b>${n.lines} lines needed</b>` : ''}<span>${n.done} published</span></div></div>
-          <button class="btn-sm btn-ghost asg-go" type="button" aria-label="Open submissions">Open ›</button></div>`);
+          <div class="asg-counts">${n.check ? `<b>${n.check} to check</b>` : ''}${n.lines ? `<b>${n.lines} lines needed</b>` : ''}${n.checked ? `<span>${n.checked} checked</span>` : ''}<span>${n.done} published</span></div></div>
+          <button class="btn-sm btn-ghost asg-mini asg-go" type="button" aria-label="Open submissions">Open ›</button></div>`);
         $('button', card).addEventListener('click', ()=> openResults(x));
         list.appendChild(card);
       });

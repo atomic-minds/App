@@ -290,7 +290,7 @@ function openCopy(a, sub, key, admin, done){
   }
   const holder = $('.asg-files', box);
   let marks = null;
-  const save = $('.asg-save', box);
+  const save = $('.asg-save', box), row = sub; // row: the Results list's own record (sub is replaced when a draft loads)
   const draft = !admin ? Promise.resolve() : asgDraftRef(key).get().then(snap=>{
     const d = asgDraftFor(sub, snap.exists ? snap.data() : null);
     if(d){
@@ -304,7 +304,7 @@ function openCopy(a, sub, key, admin, done){
   }).catch(e=>{ console.error(e); toast('Draft not loaded'); return false; });
   if(save) save.addEventListener('click', ()=>{
     save.disabled = true;
-    asgSaveDraft(box, sub, key).then(()=> sub.status === 'submitted' && db.collection('submissions').doc(key).update({ stage:'checking' })).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
+    asgSaveDraft(box, sub, key).then(()=> sub.status === 'submitted' && db.collection('submissions').doc(key).update({ stage:'checking' }).then(()=>{ row.stage = 'checking'; done(); })).then(()=> toast('Draft saved')).catch(e=>{ console.error(e); toast('Couldn’t save draft'); }).then(()=>{ save.disabled = false; });
   });
   Promise.all([asgCall({ action:'getcopy', key }), draft]).then(([o, ok])=>{
     holder.textContent = '';
@@ -334,8 +334,8 @@ function openCopy(a, sub, key, admin, done){
 // Zoom and page buttons live in the "Marks and AI check" summary, so one slim bar holds everything.
 function asgViewBar(box){
   const sheet = $('.asg-sheet', box), files = $('.asg-files', box), sum = $('.asg-panel>summary', box), pages = $all('.asg-page', files);
-  if(!sum || !pages.length || $('.asg-view', sum)) return;
-  const view = el('<span class="asg-view"><button type="button" data-v="prev" aria-label="Previous page">‹</button><b></b><button type="button" data-v="next" aria-label="Next page">›</button><button type="button" data-v="zoom" aria-label="Zoom">1×</button></span>');
+  if(!sum || !pages.length || $('.asg-pager', sum)) return;
+  const view = el('<span class="asg-pager"><button type="button" data-v="prev" aria-label="Previous page">‹</button><b></b><button type="button" data-v="next" aria-label="Next page">›</button><button type="button" data-v="zoom" aria-label="Zoom">1×</button></span>');
   sum.prepend(view);
   const top = p=> p.getBoundingClientRect().top - sheet.getBoundingClientRect().top - $('.asg-tools', box).offsetHeight;
   // the page that has reached the upper part of the screen; at the very end, the last page
@@ -753,10 +753,10 @@ function asgPicker(box, pick){
     note.textContent = pdf ? 'Ready to submit' : pages.length ? `${pages.length} page${pages.length > 1 ? 's' : ''} ready. Tap a page to edit it` : 'One PDF, or photos (up to 10 MB)';
     host.innerHTML = '';
     if(pdf){
-      const card = el(`<div class="asg-pdf"><div class="asg-pdf-view"></div><div><b></b><small></small><button type="button" class="btn-sm btn-ghost">Remove PDF</button></div></div>`);
+      const card = el(`<div class="asg-pdfcard"><div class="asg-pdfcard-view"></div><div><b></b><small></small><button type="button" class="btn-sm btn-ghost">Remove PDF</button></div></div>`);
       $('b', card).textContent = pdf.name;
       const size = (pdf.size/1048576).toFixed(1) + ' MB';
-      const show = ()=>{ $('small', card).textContent = size + (pdfInfo.pages ? ` · ${pdfInfo.pages} page${pdfInfo.pages > 1 ? 's' : ''}` : ''); if(pdfInfo.thumb) $('.asg-pdf-view', card).appendChild(pdfInfo.thumb); };
+      const show = ()=>{ $('small', card).textContent = size + (pdfInfo.pages ? ` · ${pdfInfo.pages} page${pdfInfo.pages > 1 ? 's' : ''}` : ''); if(pdfInfo.thumb) $('.asg-pdfcard-view', card).appendChild(pdfInfo.thumb); };
       show();
       $('button', card).addEventListener('click', ()=>{ if(locked) return; pdf = null; paint(); });
       return void host.appendChild(card);

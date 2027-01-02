@@ -912,7 +912,7 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 /* Admin: test-wise assignment results */
 .card.asg-res{display:flex;align-items:center;gap:8px;padding:12px;margin-bottom:8px}
 .asg-res-text{flex:1;min-width:0}
-.asg-res .asg-go{width:auto;flex:none;margin:0}
+.asg-res .asg-mini{width:auto;flex:none;margin:0}
 .asg-counts{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px;font-size:11px;color:var(--text-dim)}
 .asg-counts b{color:var(--warning)}
 .asg-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
@@ -923,9 +923,9 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .asg-thumbs figure img{aspect-ratio:3/4;object-fit:cover;display:block}
 .asg-thumbs .asg-grip{position:absolute;top:2px;right:2px;width:32px;background:rgba(18,9,31,.85);color:#fff}
 .asg-thumbs.locked,.asg-pick.locked{opacity:.5;pointer-events:none}
-.asg-pdf{display:flex;gap:12px;align-items:center;width:100%;border:1px solid var(--border);border-radius:12px;padding:10px}
-.asg-pdf canvas{width:84px;height:auto;border-radius:6px;background:#fff;display:block}
-.asg-pdf b,.asg-pdf small{display:block;word-break:break-all;margin-bottom:6px}
+.asg-pdfcard{display:flex;gap:12px;align-items:center;width:100%;border:1px solid var(--border);border-radius:12px;padding:10px}
+.asg-pdfcard canvas{width:84px;height:auto;border-radius:6px;background:#fff;display:block}
+.asg-pdfcard b,.asg-pdfcard small{display:block;word-break:break-all;margin-bottom:6px}
 .overlay.asg-ed{flex-direction:column;align-items:stretch;background:var(--bg);padding:calc(10px + env(safe-area-inset-top,0px)) 12px calc(12px + env(safe-area-inset-bottom,0px));gap:10px}
 .asg-ed-top{display:flex;justify-content:space-between;align-items:center}
 .asg-ed-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;container-type:size}
@@ -964,9 +964,9 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .asg-sheet .asg-panel>summary::-webkit-details-marker{display:none}
 .asg-sheet .asg-panel>summary::after{content:"▴";color:var(--accent)}
 .asg-sheet .asg-panel[open]>summary::after{content:"▾"}
-.asg-view{display:flex;align-items:center;gap:4px;margin-right:auto}
-.asg-view button{width:34px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text)}
-.asg-view b{min-width:34px;text-align:center;font-size:12px}
+.asg-pager{display:flex;align-items:center;gap:4px;margin-right:auto}
+.asg-pager button{width:34px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text)}
+.asg-pager b{min-width:34px;text-align:center;font-size:12px}
 /* First placeholder line sits at the very top of page 1 */
 .asg-sheet .asg-page .asg-tag.first{margin-top:0}
 .asg-sheet .asg-page .asg-tag.first~.asg-line{margin-top:0}
