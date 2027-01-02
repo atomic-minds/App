@@ -380,11 +380,98 @@ function asgViewBar(box){
 }
 
 // ---------- answer lines and red pen (positions only; the file is never changed) ----------
-const ASG_STAMPS = {   // hand-drawn shapes, centred on the tap
+const ASG_STAMPS = {   // hand-drawn shapes, centred on the tap (the circle is generated, see asgLoop)
   tick:'M-30 -2C-22 3 -15 13 -9 24C3 -3 21 -29 48 -46',
   cross:'M-25 -27C-8 -8 8 9 27 25M24 -28C9 -12 -9 7 -26 28',
-  circle:'M22 -34C-12 -46 -54 -24 -50 6C-46 36 6 46 36 28C64 8 52 -30 8 -38'
+  circle:true
 };
+// Marks are filled outlines with uneven pen pressure, used as one path both on screen (SVG) and in the PDF (canvas).
+function asgRandom(k){ // the same mark always looks the same: the seed is kept with it, so moving it does not reshape it
+  if(k.sd === undefined) k.sd = Math.abs(Math.round(k.pts[0]*7919 + k.pts[1]*104729 + String(k.t).length*31)) % 2147483646 + 1;
+  let v = k.sd;
+  return ()=> (v = v*48271 % 2147483647) / 2147483647;
+}
+function asgCurves(d){ // "M.. C.." to lists of points, one list per pen stroke
+  const out = [];
+  let cur;
+  d.match(/[MC][^MC]*/g).forEach(part=>{
+    const v = part.match(/-?\d+(\.\d+)?/g).map(Number);
+    if(part[0] === 'M'){ cur = [v[0], v[1]]; out.push([cur]); return; }
+    for(let i=0; i<v.length; i+=6){
+      const [ax,ay,bx,by,cx,cy] = v.slice(i, i+6), [px,py] = cur;
+      for(let j=1; j<=24; j++){ const t = j/24, u = 1-t; out[out.length-1].push([u*u*u*px + 3*u*u*t*ax + 3*u*t*t*bx + t*t*t*cx, u*u*u*py + 3*u*u*t*ay + 3*u*t*t*by + t*t*t*cy]); }
+      cur = [cx, cy];
+    }
+  });
+  return out;
+}
+function asgLoop(cx, cy, rx, ry, rng){ // a loose oval whose ends overlap
+  const a0 = -(95 + rng()*25)*Math.PI/180, ph = rng()*6, pts = [];
+  for(let i=0; i<=90; i++){
+    const t = i/90, a = a0 - t*400*Math.PI/180, g = 1 + .045*Math.sin(t*9 + ph) + .1*(t - .5);
+    pts.push([cx + rx*g*Math.cos(a) + ry*.12*Math.sin(a), cy + ry*g*Math.sin(a)]);
+  }
+  return pts;
+}
+// o: w width, start and end as parts of w, tail length of the taper, wob hand tremor
+function asgBrush(line, rng, o){
+  const q = [line[0]];
+  for(let i=1; i<line.length; i++){
+    const [ax,ay] = line[i-1], [bx,by] = line[i], n = Math.max(1, Math.ceil(Math.hypot(bx-ax, by-ay)/2.5));
+    for(let j=1; j<=n; j++) q.push([ax + (bx-ax)*j/n, ay + (by-ay)*j/n]);
+  }
+  const dist = [0];
+  for(let i=1; i<q.length; i++) dist.push(dist[i-1] + Math.hypot(q[i][0]-q[i-1][0], q[i][1]-q[i-1][1]));
+  const total = dist[dist.length-1], ph = [rng()*6, rng()*6, rng()*6, rng()*6], f = n=> Math.round(n*10)/10;
+  const dot = q.map(([x,y], i)=>{
+    const l = dist[i], press = o.start + (1-o.start)*Math.sin(Math.min(l/25, 1)*Math.PI/2);
+    const lift = Math.min(1, (total - l)/(o.tail || total*.38 || 1)), taper = o.end + (1-o.end)*(1 - (1-lift)**1.5);
+    const w = o.w*press*taper*(1 + .09*Math.sin(l*.11 + ph[0]) + .05*Math.sin(l*.47 + ph[1]));
+    return [x + Math.sin(l*.045 + ph[2])*o.wob, y + Math.cos(l*.052 + ph[3])*o.wob, Math.max(.35, w/2)];
+  });
+  const circle = ([x,y,r])=> `M${f(x-r)} ${f(y)}a${f(r)} ${f(r)} 0 1 0 ${f(2*r)} 0a${f(r)} ${f(r)} 0 1 0 ${f(-2*r)} 0Z`;
+  let d = circle(dot[0]);
+  for(let i=1; i<dot.length; i++){
+    const [ax,ay,ar] = dot[i-1], [bx,by,br] = dot[i], len = Math.hypot(bx-ax, by-ay) || 1, nx = -(by-ay)/len, ny = (bx-ax)/len;
+    d += `M${f(ax+nx*ar)} ${f(ay+ny*ar)}L${f(bx+nx*br)} ${f(by+ny*br)}L${f(bx-nx*br)} ${f(by-ny*br)}L${f(ax-nx*ar)} ${f(ay-ny*ar)}Z` + circle(dot[i]);
+  }
+  return d;
+}
+// path of a tick, cross, circle or pen stroke; for a text mark that is a score like 2/4, the oval around it.
+// Kept until the mark changes, so drawing one stroke does not rebuild all the others.
+const asgInkSeen = new WeakMap();
+function asgInkPath(k){
+  const sig = [k.t, k.s, k.fs, k.w, k.al, k.b, k.pts].join(), old = asgInkSeen.get(k);
+  if(old && old.sig === sig) return old.d;
+  const d = asgInkShape(k);
+  asgInkSeen.set(k, { sig, d });
+  return d;
+}
+function asgInkShape(k){
+  const rng = asgRandom(k), [x,y] = k.pts;
+  if(k.s !== undefined){
+    if(k.t !== 'text' || !/^\s*\d+(\.\d+)?\s*\/\s*\d+\s*$/.test(k.s)) return '';
+    const b = asgTextBox(k), wide = asgMeasure.measureText(String(k.s).trim()).width, al = k.al || 'start';
+    const cx = al === 'middle' ? b.x + b.w/2 : al === 'end' ? b.x + b.w - 10 - wide/2 : b.x + 10 + wide/2;
+    return asgBrush(asgLoop(cx, b.y - b.fs*.3, wide/2 + 20, b.fs*.7, rng), rng, { w:2.7, start:.6, end:.3, wob:.6 });
+  }
+  if(k.t === 'pen'){ // the finger's own line, lightly smoothed
+    const raw = [];
+    for(let i=0; i<k.pts.length; i+=2) raw.push([k.pts[i], k.pts[i+1]]);
+    const soft = raw.map((p,i)=> !i || i === raw.length-1 ? p : [(raw[i-1][0] + 2*p[0] + raw[i+1][0])/4, (raw[i-1][1] + 2*p[1] + raw[i+1][1])/4]);
+    return asgBrush(soft, rng, { w:3.6, start:.55, end:.3, tail:22, wob:0 });
+  }
+  if(k.t === 'circle') return asgBrush(asgLoop(x, y, 50, 37, rng), rng, { w:2.7, start:.6, end:.25, wob:.7 });
+  const size = .92 + rng()*.16, turn = (rng() - .5)*.22, c = Math.cos(turn)*size, n = Math.sin(turn)*size;
+  return asgCurves(ASG_STAMPS[k.t]).map(line=> asgBrush(line.map(([a,b])=> [x + a*c - b*n, y + a*n + b*c]), rng,
+    { w:3.9, start:.6, end:k.t === 'cross' ? .3 : .08, wob:.55 })).join('');
+}
+// An AI mark the teacher changes becomes the teacher's; remember where it was, so a recheck does not add it again
+function asgOwn(k){
+  if(!k.ai) return;
+  delete k.ai;
+  k.was = k.t === 'note' ? [k.pts[2], k.pts[3]] : [k.pts[0], k.pts[1]];
+}
 // text box in page units; wraps by real text width and grows downwards so nothing is clipped
 const asgMeasure = document.createElement('canvas').getContext('2d');
 const asgFont = k=> `${k.b === false ? 400 : k.b ? 700 : 600} ${k.fs || (k.t === 'note' ? 29 : 46)}px ${k.t === 'note' ? 'system-ui,sans-serif' : 'Caveat,cursive'}`;
@@ -478,17 +565,16 @@ function asgAnnotate(box, a, sub, key, admin){
     }
     function draw(pg, p){
       pg.svg.innerHTML = state.ink.filter(k=> k.p === p).map(k=>{
-        const [x,y] = k.pts;
         if(k.s !== undefined){
           const b = asgTextBox(k), note = k.t === 'note', al = k.al || 'start';
           const tx = al === 'middle' ? b.x + b.w/2 : al === 'end' ? b.x + b.w - 10 : b.x + 10;
           const col = /^#[0-9a-f]{6}$/i.test(k.c) ? `;fill:${k.c}` : '';
           const spans = b.rows.map((r,i)=>`<tspan x="${tx}" dy="${i?b.lh:0}">${esc(r)}</tspan>`).join('');
           const frame = note ? `${k.pts.length > 3 ? `<path class="lead" d="M${k.pts[2]} ${k.pts[3]}L${asgLeadEnd(k, b).join(' ')}"/>` : ''}<rect x="${b.x}" y="${b.y - b.fs}" width="${b.w}" height="${b.h}" rx="10"/>` : '';
-          return `${frame}<text text-anchor="${al}" style="font:${asgFont(k)}${col}" x="${tx}" y="${b.y}">${spans}</text>`;
+          const ring = asgInkPath(k);
+          return `${frame}${ring ? `<path class="ink" d="${ring}"${col ? ` style="${col.slice(1)}"` : ''}/>` : ''}<text text-anchor="${al}" style="font:${asgFont(k)}${col}" x="${tx}" y="${b.y}">${spans}</text>`;
         }
-        if(k.t === 'pen') return `<path d="M${x} ${y}L${k.pts.join(' ')}"/>`;
-        return `<path transform="translate(${x} ${y})" d="${ASG_STAMPS[k.t]}"/>`;
+        return `<path class="ink" d="${asgInkPath(k)}"/>`;
       }).join('');
     }
     const place = (node, k, H)=>{ const f = asgFrame(k); Object.assign(node.style, { left:f.x/vbW*100+'%', top:f.y/H*100+'%', width:f.w/vbW*100+'%', height:f.h/H*100+'%' }); };
@@ -501,7 +587,7 @@ function asgAnnotate(box, a, sub, key, admin){
         node.onpointermove = m=>{
           const dx = Math.round((m.clientX-sx)*unit), dy = Math.round((m.clientY-sy)*unit);
           if(!dx && !dy) return;
-          delete k.ai;
+          asgOwn(k);
           if(!d && k.t === 'pen') k.pts = pts.map((v,i)=> v + (i%2 ? dy : dx));
           else if(!d){ k.pts[0] = Math.max(0, Math.min(vbW - f.w, (k.s === undefined ? pts[0] : f.x) + dx)); k.pts[1] = Math.max(0, Math.min(pg.H, pts[1] + dy)); }
           else {
@@ -529,7 +615,7 @@ function asgAnnotate(box, a, sub, key, admin){
           const q = at(), o = k.le || [0, asgTextBox(k).fs - 10], old = o.slice(), unit = vbW/pg.wrap.getBoundingClientRect().width, sx = e.clientX, sy = e.clientY;
           dot.onpointermove = m=>{
             const dx = Math.round((m.clientX-sx)*unit), dy = Math.round((m.clientY-sy)*unit);
-            delete k.ai;
+            asgOwn(k);
             if(atBox) k.le = [old[0]+dx, old[1]+dy]; else { k.pts[2] = q[0]+dx; k.pts[3] = q[1]+dy; }
             draw(pg, k.p); put();
           };
@@ -544,7 +630,7 @@ function asgAnnotate(box, a, sub, key, admin){
       if(!sel) return;
       const text = sel.s !== undefined;
       host.innerHTML = (text ? '<textarea rows="2"></textarea><button data-a="less">A−</button><button data-a="more">A+</button><button data-a="bold">B</button><button data-a="start">⇤</button><button data-a="middle">↔</button><button data-a="end">⇥</button><button data-a="fit">Auto-fit</button><input type="color">' : '') + '<button data-a="del">Delete</button>';
-      const change = f=>{ f(); delete sel.ai; paint(); };
+      const change = f=>{ asgOwn(sel); f(); paint(); };
       if(text){
         const t = $('textarea', host), c = $('input', host);
         t.value = sel.s; c.value = sel.c || '#e02424';
@@ -633,11 +719,14 @@ function asgAnnotate(box, a, sub, key, admin){
     state.addAi = list=>{
       state.ink.splice(0, state.ink.length, ...state.ink.filter(k=> !k.ai));
       const floor = {};
+      // skip a new mark that repeats one the teacher already changed: same page and kind, at almost the same spot
+      const repeats = (p, t, x, y)=> state.ink.some(k=> k.was && k.p === p && k.t === t && Math.hypot(k.was[0]-x, k.was[1]-y) < 60);
       let n = 0;
       list.slice().sort((a,b)=> a.page - b.page || a.y - b.y).forEach(m=>{
         const p = m.page - 1, pg = pages[p];
         if(!pg) return;
         const x = Math.max(20, Math.min(980, m.x)), y = Math.round(Math.max(20, Math.min(980, m.y))/1000*pg.H), text = String(m.text || '').trim();
+        if(repeats(p, m.type === 'score' ? 'text' : m.type, x, y)) return;
         if(ASG_STAMPS[m.type]) state.ink.push({ p, t:m.type, pts:[x,y], ai:true });
         else if(m.type === 'score' && text) state.ink.push({ p, t:'text', pts:[x,y], s:text, ai:true });
         else if(m.type === 'note' && text){
@@ -937,7 +1026,6 @@ function asgRows(g, text, w){
 function asgDrawMarks(g, ink){
   g.lineCap = g.lineJoin = 'round';
   ink.forEach(k=>{
-    const [x,y] = k.pts;
     g.save(); g.strokeStyle = g.fillStyle = '#e02424'; g.lineWidth = 3.5;
     if(k.s !== undefined){
       const b = asgTextBox(k), al = k.al || 'start';
@@ -948,9 +1036,9 @@ function asgDrawMarks(g, ink){
       if(k.c) g.fillStyle = k.c;
       g.font = asgFont(k); g.textAlign = al === 'middle' ? 'center' : al === 'end' ? 'right' : 'left';
       b.rows.forEach((r,i)=> g.fillText(r, al === 'middle' ? b.x + b.w/2 : al === 'end' ? b.x + b.w - 10 : b.x + 10, b.y + i*b.lh));
-    } else if(k.t === 'pen'){
-      g.beginPath(); g.moveTo(x, y); for(let i=0; i<k.pts.length; i+=2) g.lineTo(k.pts[i], k.pts[i+1]); g.stroke();
-    } else { g.translate(x, y); g.stroke(new Path2D(ASG_STAMPS[k.t])); }
+      const ring = asgInkPath(k);
+      if(ring) g.fill(new Path2D(ring));
+    } else g.fill(new Path2D(asgInkPath(k)));
     g.restore();
   });
 }
