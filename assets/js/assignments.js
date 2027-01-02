@@ -423,7 +423,9 @@ function asgAnnotate(box, a, sub, key, admin){
   const tools = $('.asg-tools', box), foot = $('.asg-foot', box), NS = 'http://www.w3.org/2000/svg';
   let tool = admin ? 'scroll' : 'lines', sel = null;
   // the part above the first line also needs a question number
-  if(!state.lines.some(l=> l.top)) state.lines.push({ p:0, y:0, top:true });
+  const FIRST_Y = .03; // a little below the top, so the first line can be seen and dragged
+  if(!state.lines.some(l=> l.top)) state.lines.push({ p:0, y:FIRST_Y, top:true });
+  else if(editLines) state.lines.forEach(l=>{ if(l.top && !l.y) l.y = FIRST_Y; });
   const total = a.questionCount || 20;
   const imgs = Array.from($('.asg-files', box).children);
   const vbW = admin || state.ink.some(k=> k.t === 'note' || k.w) ? 1340 : 1000;
@@ -575,14 +577,12 @@ function asgAnnotate(box, a, sub, key, admin){
             ? el(`<select class="asg-tag${l.q?'':' empty'}"><option value="">${blank}</option>${Array.from({length:total}, (_,i)=> taken.has(i+1) && l.q !== i+1 ? '' : `<option value="${i+1}"${l.q===i+1?' selected':''}>Q${i+1}</option>`).join('')}</select>`)
             : l.q ? el(`<span class="asg-tag">Q${l.q}</span>`) : null;
           if(tag){ tag.style.top = l.y*100 + '%'; pg.holder.appendChild(tag); if(editLines) tag.addEventListener('change', ()=>{ l.q = +tag.value || null; paint(); }); }
-          if(l.top){ // placeholder line above the first answer: it cannot be moved or removed, and "?" is never saved as a number
-            if(tag){ tag.classList.add('first'); if(editLines || l.q) pg.holder.appendChild(el('<div class="asg-line" style="top:0"></div>')); }
-            return;
-          }
-          const line = el(`<div class="asg-line" style="top:${l.y*100}%">${editLines ? '<button class="grip" aria-label="Move line">⋮⋮</button><button class="x" aria-label="Remove line">✕</button>' : ''}</div>`);
+          if(l.top && !tag) return; // the first line can be moved but not removed, and "?" is never saved as a number
+          const line = el(`<div class="asg-line" style="top:${l.y*100}%">${editLines ? `<button class="grip" aria-label="Move line">⋮⋮</button>${l.top ? '' : '<button class="x" aria-label="Remove line">✕</button>'}` : ''}</div>`);
           if(editLines){
-            $('.x', line).addEventListener('click', ()=>{ state.lines.splice(state.lines.indexOf(l),1); paint(); });
+            if(!l.top) $('.x', line).addEventListener('click', ()=>{ state.lines.splice(state.lines.indexOf(l),1); paint(); });
             const grip = $('.grip', line);
+            grip.addEventListener('pointerup', ()=> paint()); // brings the Q box along
             grip.addEventListener('pointerdown', e=>{ e.stopPropagation(); grip.setPointerCapture(e.pointerId); });
             grip.addEventListener('pointermove', e=>{
               if(!grip.hasPointerCapture(e.pointerId)) return;
@@ -1038,18 +1038,33 @@ function asgReportPages(d){
   if(+d.marks < +d.total || d.questions.some(q=> +q.marks < +q.max)){
   page();
   box(ASG_M, y, W, 66, P); say('Where Marks Were Lost & How to Improve', ASG_M+24, y+43, 28, 700, '#fff'); y += 86;
-  const items = d.questions.filter(q=> +q.marks < +q.max).map(q=>{
+  // a long solution continues in another block, so that no block is taller than a page
+  const MAX_H = 1300, items = [];
+  d.questions.filter(q=> +q.marks < +q.max).forEach(q=>{
     const f = ASG_FIELDS.slice(1).map(x=> [x[1], q[x[0]]]).filter(x=> x[1]);
     if(!f.length) f.push(['Examiner remark', q.comment || '']);
-    const parts = f.map(x=> [x[0], rows(x[1], W - 290, 23)]);
-    return { q, parts, h:parts.reduce((n,p)=> n + 28 + p[1].length*32.2 + 8, 30) };
+    let parts = [], h = 30, more = false;
+    const push = ()=>{ items.push({ q, parts, more, h:Math.max(140, h) }); parts = []; h = 30; more = true; };
+    f.forEach(x=>{
+      const list = rows(x[1], W - 290, 23);
+      let label = x[0];
+      do{
+        const room = Math.floor((MAX_H - h - 36)/32.2);
+        if(room < 1){ push(); continue; }
+        const take = list.splice(0, room);
+        parts.push([label, take]); h += 28 + take.length*32.2 + 8; label = x[0] + ' (continued)';
+      }while(list.length);
+    });
+    push();
   });
   const gap = Math.max(16, Math.min(60, (END - y - items.reduce((n,x)=> n+x.h, 0))/(items.length + 1)));
   if(!items.length) say('No question-wise feedback was added.', ASG_M, y+30, 26);
   items.forEach(it=>{
     if(y + it.h > END) page();
     box(ASG_M, y, 230, it.h, LAV); box(ASG_M, y+it.h, W, 2, '#d8d0f0');
-    say('Q' + it.q.q, ASG_M+24, y+48, 30, 700, P); say(`${Math.round((it.q.max-it.q.marks)*100)/100} lost`, ASG_M+24, y+86, 23, 700, RED); say(`${it.q.marks} / ${it.q.max}`, ASG_M+24, y+118, 21);
+    say('Q' + it.q.q, ASG_M+24, y+48, 30, 700, P);
+    if(it.more) say('continued', ASG_M+24, y+86, 21);
+    else { say(`${Math.round((it.q.max-it.q.marks)*100)/100} lost`, ASG_M+24, y+86, 23, 700, RED); say(`${it.q.marks} / ${it.q.max}`, ASG_M+24, y+118, 21); }
     let ty = y + 14;
     it.parts.forEach(p=>{ say(p[0], ASG_M+260, ty+22, 20, 700, P); ty += 28; ty += lines(p[1], ASG_M+260, ty, 23) + 8; });
     y += it.h + gap;

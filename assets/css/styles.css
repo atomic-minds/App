@@ -968,8 +968,6 @@ svg.ic-k{vertical-align:-2px;margin-right:4px}
 .asg-pager button{width:34px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text)}
 .asg-pager b{min-width:34px;text-align:center;font-size:12px}
 /* First placeholder line sits at the very top of page 1 */
-.asg-sheet .asg-page .asg-tag.first{margin-top:0}
-.asg-sheet .asg-page .asg-tag.first~.asg-line{margin-top:0}
 /* No bounce/stretch at the ends of the checking screen */
 .sheet.asg-sheet{overscroll-behavior:none}
 .asg-sheet .asg-files.zoomed{overscroll-behavior-x:contain}
